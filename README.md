@@ -2,7 +2,7 @@
 
 [中文版](README_zh.md) | English
 
-[![Version](https://img.shields.io/badge/version-2.1.1-blue.svg)](https://github.com/spacemit-com/xslim/releases)
+[![Version](https://img.shields.io/badge/version-2.1.3-blue.svg)](https://github.com/spacemit-com/xslim/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-%3E%3D3.9-blue.svg)](https://www.python.org/)
 
@@ -28,6 +28,8 @@
 - **Expanded ONNX operator coverage** – run Graphwise Analysis and quantization on models that use common arithmetic, activation, comparison, reduction, dropout, and opset-24 `Pad` patterns
 - **Automatic YOLO decode fusion** – fuse supported YOLO decode subgraphs into a single `spacemit_functions.YoloDecode` node
 - **ONNX Function-aware export** – preserve embedded FunctionProto definitions and emit required custom-domain imports automatically
+- **GridSample compatibility** – map ONNX `linear` and `cubic` modes to the names expected by the PyTorch executor
+- **Output shape preservation** – recover original dimensions that remain unknown after ONNX shape inference
 - **ONNX-based workflow** – built on the ONNX ecosystem
 
 ## Installation
