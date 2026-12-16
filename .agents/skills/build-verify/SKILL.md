@@ -45,9 +45,7 @@ python -m unittest discover -s tests -p "test_*.py" -k fp16 -v
 `tests/` has no `__init__.py`; `discover -s tests` is the supported entry point.
 Tests must be `unittest.TestCase` classes: `unittest` imports a module of bare
 `test_*` functions but collects no cases from it, and `pytest` is not a declared
-dependency. Known gap: `tests/test_fp16_domain_legalize.py` currently defines bare
-functions, so the CI command does not execute its assertions; convert it to a
-`TestCase` before relying on it as evidence.
+dependency.
 
 | module | covers |
 |---|---|
