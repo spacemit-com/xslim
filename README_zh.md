@@ -2,7 +2,7 @@
 
 中文 | [English](README.md)
 
-[![版本](https://img.shields.io/badge/版本-2.1.3-blue.svg)](https://github.com/spacemit-com/xslim/releases)
+[![版本](https://img.shields.io/github/v/tag/spacemit-com/xslim?sort=semver&label=%E7%89%88%E6%9C%AC&color=blue)](https://github.com/spacemit-com/xslim/releases)
 [![许可证](https://img.shields.io/badge/许可证-Apache%202.0-green.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-%3E%3D3.9-blue.svg)](https://www.python.org/)
 
