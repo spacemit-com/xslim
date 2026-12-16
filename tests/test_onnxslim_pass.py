@@ -217,9 +217,9 @@ class TestOnnxSlimPass(unittest.TestCase):
         )
 
     @staticmethod
-    def _build_clip_model(clip_inputs, initializers=None):
-        x = helper.make_tensor_value_info("x", TensorProto.FLOAT, [1])
-        y = helper.make_tensor_value_info("y", TensorProto.FLOAT, [1])
+    def _build_clip_model(clip_inputs, initializers=None, data_type=TensorProto.FLOAT):
+        x = helper.make_tensor_value_info("x", data_type, [1])
+        y = helper.make_tensor_value_info("y", data_type, [1])
         node = helper.make_node("Clip", clip_inputs, ["y"], name="clip")
         return helper.make_model(
             helper.make_graph([node], "clip_graph", [x], [y], initializers or []),
@@ -2236,6 +2236,38 @@ class TestOnnxSlimPass(unittest.TestCase):
         self.assertEqual(numpy_helper.to_array(initializers[clip_node.input[1]]).item(), FLOAT32_MIN)
         self.assertEqual(numpy_helper.to_array(initializers[clip_node.input[2]]).item(), 6.0)
         onnx.checker.check_model(formatted_model)
+
+    def test_format_onnx_model_materializes_integer_clip_optional_bounds(self):
+        onnx_graph_helper_module = _load_onnx_graph_helper_module()
+        model = self._build_clip_model(["x", "", ""], data_type=TensorProto.INT64)
+
+        with mock.patch.object(
+            onnx_graph_helper_module,
+            "optimize_onnx_model",
+            side_effect=lambda model_arg: model_arg,
+        ), mock.patch.object(
+            onnx_graph_helper_module,
+            "infer_onnx_model",
+            side_effect=lambda model_arg: model_arg,
+        ):
+            formatted_model = onnx_graph_helper_module.format_onnx_model(
+                model, sim_en=False
+            )
+
+        clip_node = formatted_model.graph.node[0]
+        initializers = {initializer.name: initializer for initializer in formatted_model.graph.initializer}
+        self.assertEqual(len(clip_node.input), 3)
+        self.assertEqual(initializers[clip_node.input[1]].data_type, TensorProto.INT64)
+        self.assertEqual(initializers[clip_node.input[2]].data_type, TensorProto.INT64)
+        self.assertEqual(
+            numpy_helper.to_array(initializers[clip_node.input[1]]).item(),
+            np.iinfo(np.int64).min,
+        )
+        self.assertEqual(
+            numpy_helper.to_array(initializers[clip_node.input[2]]).item(),
+            np.iinfo(np.int64).max,
+        )
+        onnx.checker.check_model(formatted_model, full_check=True)
 
 
     @staticmethod

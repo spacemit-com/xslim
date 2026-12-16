@@ -342,10 +342,10 @@ def _normalize_clip_optional_bounds(onnx_model: onnx.ModelProto) -> onnx.ModelPr
             return bound_name == "max"
         np_dtype = helper.tensor_dtype_to_np_dtype(data_type)
         if np.issubdtype(np_dtype, np.floating):
-            info = np.finfo(np_dtype)
+            bound = getattr(np.finfo(np_dtype), bound_name)
         else:
-            info = np.iinfo(np_dtype)
-        return getattr(info, bound_name).item()
+            bound = getattr(np.iinfo(np_dtype), bound_name)
+        return bound.item() if hasattr(bound, "item") else bound
 
     def _is_empty_bound(input_name: str) -> bool:
         """Return whether a Clip bound input is omitted or a zero-size initializer."""

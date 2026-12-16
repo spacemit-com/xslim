@@ -25,12 +25,17 @@ After conversion the graph is verified with onnx type inference (strict),
 and any residual fp32/fp16 mismatch is repaired.
 """
 
-from typing import Dict, List, Optional
+import os
+import tempfile
+from typing import Dict, List, Optional, Set
 
 import onnx
 import onnx.helper as onnx_helper
 from onnx import TensorProto
 from onnx.onnx_cpp2py_export.defs import OpSchema
+
+from xslim.defs import get_default_onnx_opset_version, is_ai_onnx_operator_supported
+from ..onnx_graph_helper import is_large_model
 
 _FLOAT_TYPES = {TensorProto.FLOAT16, TensorProto.FLOAT, TensorProto.DOUBLE, TensorProto.BFLOAT16}
 _FLOAT_TYPE_STRINGS = ["tensor(float16)", "tensor(float)", "tensor(double)", "tensor(bfloat16)"]
@@ -44,14 +49,19 @@ _TYPE_NAMES = {
     TensorProto.INT32: "int32",
 }
 
-# Microsoft private operators with no ai.onnx equivalent: described by an extension
-# schema so onnx can run type/shape inference. Signatures follow the operator definitions.
+# Operators that legitimately accept mixed floating-point input dtypes (e.g.
+# float16 data with float32 scales/roi per the ONNX specification).
+_MIXED_FLOAT_INPUT_OPS = {"Resize", "Upsample"}
+
+# Microsoft private operators with no ai.onnx equivalent (or kept in com.microsoft
+# when the target opset predates their ai.onnx standardisation): described by an
+# extension schema so onnx can run type/shape inference.
 _EXTENSION_SCHEMAS = {
-    "SimplifiedLayerNormalization": {
+    ("", "SimplifiedLayerNormalization", 21): {
         "inputs": [("X", "T", False), ("scale", "T", False)],
         "outputs": [("Y", "T", False), ("Mean", "U", True), ("InvStdDev", "U", True)],
     },
-    "SkipSimplifiedLayerNormalization": {
+    ("", "SkipSimplifiedLayerNormalization", 21): {
         "inputs": [("X", "T", False), ("skip", "T", False), ("gamma", "T", False)],
         "outputs": [
             ("Y", "T", False),
@@ -60,13 +70,18 @@ _EXTENSION_SCHEMAS = {
             ("input_skip_bias_sum", "T", True),
         ],
     },
+    ("com.microsoft", "Gelu", 1): {
+        "inputs": [("X", "T", False)],
+        "outputs": [("Y", "T", False)],
+        "attributes": [OpSchema.Attribute("approximate", OpSchema.AttrType.STRING, "", required=False)],
+    },
 }
 
 # Microsoft private operators that are ai.onnx standard from a given opset on: they are
-# moved to the ai.onnx domain. ``inputs`` selects the inputs in ai.onnx order, where the
-# sentinel :data:`_POSITION_IDS` stands for the synthesized position tensor; ``attributes``
-# replaces the attribute set, for the operators whose signature is fixed and therefore has
-# no equivalent ai.onnx attribute.
+# moved to the ai.onnx domain only when the model's default ai.onnx opset supports them.
+# ``inputs`` selects the inputs in ai.onnx order, where the sentinel :data:`_POSITION_IDS`
+# stands for the synthesized position tensor; ``attributes`` replaces the attribute set,
+# for the operators whose signature is fixed and therefore has no equivalent ai.onnx attribute.
 _POSITION_IDS = "@position_ids"
 
 _MS_OPERATORS_IN_AI_ONNX = {
@@ -74,7 +89,7 @@ _MS_OPERATORS_IN_AI_ONNX = {
     "RotaryEmbedding": {"inputs": [0, 2, 3, _POSITION_IDS], "opset": 23},
     # ai.onnx Gelu is the erf-based activation, like the com.microsoft one; pin
     # approximate="none" so the mapping stays explicit (ai.onnx also offers "tanh").
-    "Gelu": {"inputs": [0], "attributes": {"approximate": "none"}},
+    "Gelu": {"inputs": [0], "attributes": {"approximate": "none"}, "opset": 20},
 }
 
 _EXTENSION_SCHEMAS_REGISTERED = False
@@ -90,24 +105,25 @@ def register_extension_op_schemas() -> None:
     global _EXTENSION_SCHEMAS_REGISTERED
     if _EXTENSION_SCHEMAS_REGISTERED:
         return
-    for op_type, spec in _EXTENSION_SCHEMAS.items():
+    for (domain, op_type, since_version), spec in _EXTENSION_SCHEMAS.items():
         try:
-            onnx.defs.get_schema(op_type, 1, "")
+            onnx.defs.get_schema(op_type, since_version, domain)
             continue
         except Exception:
             pass
+        used_types = {t for _, t, _ in spec["inputs"] + spec["outputs"]}
         onnx.defs.register_schema(
             OpSchema(
                 op_type,
-                "",
-                21,
-                "Microsoft extension operator promoted to ai.onnx by xslim",
+                domain,
+                since_version,
+                "Microsoft extension operator registered by xslim for type inference",
                 inputs=[_formal_parameter(n, t, o) for n, t, o in spec["inputs"]],
                 outputs=[_formal_parameter(n, t, o) for n, t, o in spec["outputs"]],
                 type_constraints=[
-                    ("T", _FLOAT_TYPE_STRINGS, "float tensor"),
-                    ("U", _FLOAT_TYPE_STRINGS, "float tensor"),
+                    (name, _FLOAT_TYPE_STRINGS, "float tensor") for name in ("T", "U") if name in used_types
                 ],
+                attributes=spec.get("attributes", []),
             )
         )
     _EXTENSION_SCHEMAS_REGISTERED = True
@@ -135,7 +151,15 @@ def convert_microsoft_ops_to_ai_onnx(
     :func:`tensor_shapes`): the simplify passes strip the ``value_info`` used to size
     ``num_heads``.
     """
-    nodes = [n for n in onnx_model.graph.node if n.domain == "com.microsoft" and n.op_type in _MS_OPERATORS_IN_AI_ONNX]
+    ai_onnx_opset = get_default_onnx_opset_version(onnx_model.opset_import)
+    nodes = [
+        n
+        for n in onnx_model.graph.node
+        if n.domain == "com.microsoft"
+        and n.op_type in _MS_OPERATORS_IN_AI_ONNX
+        and ai_onnx_opset >= _MS_OPERATORS_IN_AI_ONNX[n.op_type]["opset"]
+        and is_ai_onnx_operator_supported(n.op_type, ai_onnx_opset)
+    ]
     if not nodes:
         return 0
 
@@ -203,7 +227,7 @@ def _make_position_ids(reference: str, onnx_model: onnx.ModelProto) -> str:
     existing = {n.name for n in onnx_model.graph.node}
     if names[0] not in existing:
         first = next(
-            n for n in onnx_model.graph.node if n.domain == "com.microsoft" and n.op_type in _MS_OPERATORS_IN_AI_ONNX
+            n for n in onnx_model.graph.node if n.domain == "com.microsoft" and n.op_type == "RotaryEmbedding"
         )
         index = list(onnx_model.graph.node).index(first)
         for offset, node in enumerate(new_nodes):
@@ -247,24 +271,53 @@ def _shape_map(onnx_model: onnx.ModelProto) -> Dict[str, List[Optional[int]]]:
     return shapes
 
 
-def _check_types(onnx_model: onnx.ModelProto) -> None:
+def _infer_shapes_clean(
+    onnx_model: onnx.ModelProto, *, strict_mode: bool, check_type: bool, data_prop: bool = False
+) -> onnx.ModelProto:
+    """Run shape/type inference on a copy with stale ``value_info`` stripped."""
+    probe = onnx.ModelProto()
+    probe.CopyFrom(onnx_model)
+    del probe.graph.value_info[:]
+    if not is_large_model(probe):
+        return onnx.shape_inference.infer_shapes(
+            probe, strict_mode=strict_mode, check_type=check_type, data_prop=data_prop
+        )
+    with tempfile.TemporaryDirectory() as tmpdir:
+        src_path = os.path.join(tmpdir, "probe.onnx")
+        inferred_path = os.path.join(tmpdir, "probe_inferred.onnx")
+        onnx.save(
+            probe,
+            src_path,
+            save_as_external_data=True,
+            all_tensors_to_one_file=True,
+            location="probe.weights",
+            size_threshold=0,
+            convert_attribute=True,
+        )
+        onnx.shape_inference.infer_shapes_path(
+            src_path, inferred_path, strict_mode=strict_mode, check_type=check_type, data_prop=data_prop
+        )
+        return onnx.load(inferred_path, load_external_data=False)
+
+
+def _sync_value_info(onnx_model: onnx.ModelProto, inferred: onnx.ModelProto) -> None:
+    """Replace ``onnx_model.graph.value_info`` with freshly inferred annotations."""
+    del onnx_model.graph.value_info[:]
+    onnx_model.graph.value_info.extend(inferred.graph.value_info)
+
+
+def _check_types(onnx_model: onnx.ModelProto) -> onnx.ModelProto:
     """Strict type check on a copy with stale value_info removed.
 
     Raising means the graph has a genuine fp32/fp16 mismatch; the copies keep the check
     from being confused by value_info left over by the converters.
     """
-    probe = onnx.ModelProto()
-    probe.CopyFrom(onnx_model)
-    del probe.graph.value_info[:]
-    onnx.shape_inference.infer_shapes(probe, strict_mode=True, check_type=True)
+    return _infer_shapes_clean(onnx_model, strict_mode=True, check_type=True)
 
 
 def _infer_tensor_types(onnx_model: onnx.ModelProto) -> Dict[str, int]:
-    probe = onnx.ModelProto()
-    probe.CopyFrom(onnx_model)
-    del probe.graph.value_info[:]
     try:
-        inferred = onnx.shape_inference.infer_shapes(probe, strict_mode=False, data_prop=False)
+        inferred = _infer_shapes_clean(onnx_model, strict_mode=False, check_type=False)
     except Exception:
         return {}
     types: Dict[str, int] = {}
@@ -277,66 +330,112 @@ def _infer_tensor_types(onnx_model: onnx.ModelProto) -> Dict[str, int]:
     return types
 
 
+def _cast_insert_index(onnx_model: onnx.ModelProto, tensor_name: str) -> int:
+    """Return a topologically valid insertion index immediately after ``tensor_name``'s producer."""
+    for idx, node in enumerate(onnx_model.graph.node):
+        if tensor_name in node.output:
+            return idx + 1
+    return 0
+
+
 def repair_fp16_dtype_mismatches(onnx_model: onnx.ModelProto, max_iterations: int = 100) -> int:
     """Repair fp32/fp16 mismatches using onnx type inference as the oracle.
 
     For each node whose float inputs disagree, cast the minority inputs to the node's
     intrinsic type (the type of a data input, or of a graph output, or fp16 when the node
-    is fully constant). Returns the number of Cast nodes inserted.
+    is fully constant). Refreshes ``graph.value_info`` once strict type inference passes.
+    Returns the number of Cast nodes inserted or reused across repaired inputs.
     """
     initializers = {t.name for t in onnx_model.graph.initializer}
     graph_outputs = {o.name for o in onnx_model.graph.output}
-    produced = {o for n in onnx_model.graph.node for o in n.output if o}
+    used_tensors = (
+        {o for n in onnx_model.graph.node for o in n.output if o}
+        | initializers
+        | {i.name for i in onnx_model.graph.input}
+    )
+    node_names = {n.name for n in onnx_model.graph.node if n.name}
     cast_cache: Dict[tuple, str] = {}
     applied = 0
+    verified = False
 
     for _ in range(max_iterations):
         try:
-            _check_types(onnx_model)
+            inferred = _check_types(onnx_model)
+            _sync_value_info(onnx_model, inferred)
+            verified = True
             break
         except Exception:
             pass
         types = _infer_tensor_types(onnx_model)
-        target = None
-        conflicting: List[tuple] = []
-        for node in onnx_model.graph.node:
-            float_inputs = [(i, types.get(i)) for i in node.input if types.get(i) in _FLOAT_TYPES]
-            if len({t for _, t in float_inputs}) > 1:
-                target, conflicting = node, float_inputs
-                break
-        if target is None:
+        if not types:
             break
 
-        data_types = [t for i, t in conflicting if i not in initializers and i not in graph_outputs]
-        if data_types:
-            wanted = data_types[0]
-        else:
-            output_types = [t for i, t in conflicting if i in graph_outputs]
-            wanted = output_types[0] if output_types else TensorProto.FLOAT16
-
-        added = 0
-        for name, current in conflicting:
-            if current == wanted:
+        dirty: Set[str] = set()
+        pass_added = 0
+        for target in list(onnx_model.graph.node):
+            if any(inp in dirty for inp in target.input if inp):
+                dirty.update(out for out in target.output if out)
                 continue
-            key = (name, wanted)
-            if key in cast_cache:
-                replacement = cast_cache[key]
+            if target.op_type in _MIXED_FLOAT_INPUT_OPS:
+                continue
+            conflicting = [
+                (idx, inp, types.get(inp))
+                for idx, inp in enumerate(target.input)
+                if types.get(inp) in _FLOAT_TYPES
+            ]
+            if len({t for _, _, t in conflicting}) <= 1:
+                continue
+
+            data_types = [t for _, inp, t in conflicting if inp not in initializers and inp not in graph_outputs]
+            if data_types:
+                wanted = data_types[0]
             else:
-                replacement = "{}_cast_to_{}".format(name, _TYPE_NAMES.get(wanted, wanted))
-                while replacement in produced:
-                    replacement += "_1"
-                index = list(target.input).index(name)
-                onnx_model.graph.node.insert(
-                    list(onnx_model.graph.node).index(target),
-                    onnx_helper.make_node(
-                        "Cast", [name], [replacement], name="xslim_fp16_cast_{}_{}".format(applied, added), to=wanted
-                    ),
-                )
-                produced.add(replacement)
-                cast_cache[key] = replacement
-            target.input[list(target.input).index(name)] = replacement
-            added += 1
-        if not added:
+                output_types = [t for _, inp, t in conflicting if inp in graph_outputs]
+                wanted = output_types[0] if output_types else TensorProto.FLOAT16
+
+            added = 0
+            for idx, name, current in conflicting:
+                if current == wanted:
+                    continue
+                key = (name, wanted)
+                if key in cast_cache:
+                    replacement = cast_cache[key]
+                else:
+                    replacement = "{}_cast_to_{}".format(name, _TYPE_NAMES.get(wanted, wanted))
+                    while replacement in used_tensors:
+                        replacement += "_1"
+                    cast_name = "xslim_fp16_cast_{}_{}".format(applied, added)
+                    suffix = 1
+                    while cast_name in node_names:
+                        cast_name = "xslim_fp16_cast_{}_{}_{}".format(applied, added, suffix)
+                        suffix += 1
+                    onnx_model.graph.node.insert(
+                        _cast_insert_index(onnx_model, name),
+                        onnx_helper.make_node("Cast", [name], [replacement], name=cast_name, to=wanted),
+                    )
+                    node_names.add(cast_name)
+                    used_tensors.add(replacement)
+                    cast_cache[key] = replacement
+                target.input[idx] = replacement
+                added += 1
+            if added:
+                applied += added
+                pass_added += added
+                for out in target.output:
+                    if out and types.get(out) not in {wanted, TensorProto.BOOL}:
+                        dirty.add(out)
+        if not pass_added:
             break
-        applied += added
+
+    if not verified:
+        try:
+            inferred = _check_types(onnx_model)
+            _sync_value_info(onnx_model, inferred)
+        except Exception:
+            if applied:
+                try:
+                    inferred = _infer_shapes_clean(onnx_model, strict_mode=False, check_type=False)
+                    _sync_value_info(onnx_model, inferred)
+                except Exception:
+                    pass
     return applied
