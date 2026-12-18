@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "model": "model.onnx",
+  "workspace": "run",
+  "routes": [
+    "none",
+    "static"
+  ],
+  "inputs": {
+    "calibration": "data/calibration.txt",
+    "tuning": "data/tuning.txt",
+    "validation": "data/validation.txt",
+    "format": "npy",
+    "preprocess_id": "rgb_letterbox_640_pad114",
+    "labels": "data/letterbox.json",
+    "annotations": "data/instances.json"
+  },
+  "accuracy": {
+    "kind": "task",
+    "evaluator_id": "detection.coco_bbox",
+    "metric": "bbox_mAP_50_95",
+    "direction": "maximize",
+    "unit": "fraction",
+    "max_drop": 0.005,
+    "reference": "source_fp32_ort_cpu",
+    "conf": 0.001,
+    "nms": 0.65,
+    "max_det": 300
+  },
+  "performance": {
+    "objective": "min_p50_ms",
+    "scope": "inference",
+    "warmup": 5,
+    "iterations": 30,
+    "repeats": 3,
+    "concurrency": 1
+  },
+  "target": {
+    "runner": "spacemit.ort_default",
+    "device_ref": "lab-k3",
+    "intra_threads": 4,
+    "inter_threads": 1,
+    "dense_accuracy_level": 1,
+    "cpu_fallback": "report",
+    "shapes": [
+      {
+        "images": [
+          1,
+          3,
+          640,
+          640
+        ]
+      }
+    ]
+  },
+  "budget": {
+    "wall_time_s": 3600,
+    "full_conversions": 12,
+    "local_trials": 64,
+    "board_trials": 8
+  },
+  "knowledge": {
+    "mode": "shared_local",
+    "offline": true
+  }
+}

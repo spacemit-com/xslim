@@ -12,3 +12,6 @@ onnx-graphsurgeon>=0.6.1
 onnxconverter_common>=1.16.0
 loguru
 onnxslim==0.1.87
+
+jsonschema>=4.18,<5
+filelock>=3.12

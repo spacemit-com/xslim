@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "id": "patterns/se-gate",
+  "version": "0.1.0",
+  "status": "draft",
+  "kind": "pattern",
+  "metadata": {
+    "title": "SE gate precision comparison",
+    "tags": [
+      "cnn",
+      "squeeze_excitation",
+      "gate"
+    ]
+  },
+  "match": {
+    "pattern": "squeeze_excitation",
+    "roles": [
+      "gate",
+      "scale"
+    ]
+  },
+  "requirements": {
+    "int8_modes": [
+      "static"
+    ],
+    "capabilities": [
+      "local_replay",
+      "fp16"
+    ]
+  },
+  "policy": {
+    "rules": [
+      {
+        "role": "gate",
+        "use": "fp16",
+        "allowed": [
+          "int8",
+          "fp16",
+          "fp32"
+        ]
+      }
+    ]
+  },
+  "tuning": {
+    "experiments": [
+      {
+        "when": "gate_activation_sensitive",
+        "action": "search_calibration",
+        "role": "scale",
+        "selection": "operator",
+        "candidates": [
+          {
+            "method": "kl"
+          },
+          {
+            "method": "mse"
+          },
+          {
+            "method": "percentile",
+            "value": 0.9999
+          }
+        ]
+      }
+    ]
+  },
+  "evidence": {
+    "experiences": [],
+    "evaluations": []
+  }
+}

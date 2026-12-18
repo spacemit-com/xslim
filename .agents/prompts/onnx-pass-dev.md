@@ -5,6 +5,7 @@ argument-hint: "<pass 或融合需求>"
 
 对「$@」执行 XSlim ONNX 图 pass 开发。
 委派机制见 `.agents/shared/delegation.md`；run 目录、产物命名与收尾见 `.agents/shared/run.md`。
+证据分级、环境身份与脱敏见 `.agents/shared/evidence.md`。
 本次 run 目录：`.agents/workspace/pass-<slug>-<yyyymmdd>/`（`<slug>` 为改动的简短英文标识）。
 
 ## Phase 0: 复杂度分级（先做）

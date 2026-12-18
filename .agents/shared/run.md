@@ -31,6 +31,14 @@ mid-way leaves a directory a fresh agent can read and continue from.
 workflow prompt names it. It authors `design.md` when the workflow has a design
 step, and always authors `impl.md`.
 
+## Evidence and reuse
+
+Read `.agents/shared/evidence.md` before judging a result. Keep run scratch apart from
+user-facing product workspaces and durable knowledge. Summarize verified mechanisms
+with `.agents/skills/experience-management/SKILL.md`. Keep confidential inputs local.
+In handoff, separate implementation status, measured facts, pending checks and any
+limits the user placed on commits or external communication.
+
 ## Ending a run
 
 Every run ends by writing `handoff.md`: what changed, what was verified (with

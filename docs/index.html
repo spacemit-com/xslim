@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XSlim · ONNX quantization with Agent Mode</title>
+  <meta name="description" content="Set up XSlim in dsh, Codex or Claude Code, compose a tuning request, compare precision policies and replay an accepted ONNX model.">
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="alternate" hreflang="zh-CN" href="index_zh.html">
+  <link rel="stylesheet" href="style.css">
+  <script src="page.js" defer></script>
+</head>
+<body id="top">
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="icons" aria-hidden="true">
+    <symbol id="external" viewBox="0 0 20 20"><path d="M5 15 15 5M5 5h10v10"/></symbol>
+    <symbol id="arrow" viewBox="0 0 20 20"><path d="M3 10h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="copy" viewBox="0 0 20 20"><rect x="7" y="7" width="10.5" height="11" rx="2"/><path d="M13 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h1"/></symbol>
+    <symbol id="check" viewBox="0 0 20 20"><path d="m3 10 5 5 9-10"/></symbol>
+    <symbol id="folder" viewBox="0 0 20 20"><path d="M2 5q0-2 2-2h4l2 3h6q2 0 2 2v7q0 2-2 2H4q-2 0-2-2Z"/></symbol>
+    <symbol id="file" viewBox="0 0 20 20"><path d="M4 2h8l4 4v12H4ZM12 2v5h4M7 11h6m-6 3h4"/></symbol>
+    <symbol id="menu" viewBox="0 0 20 20"><path d="M2 5h16M2 10h16M2 15h16"/></symbol>
+    <symbol id="close" viewBox="0 0 20 20"><path d="m4 4 12 12M4 16 16 4"/></symbol>
+    <symbol id="book" viewBox="0 0 20 20"><path d="M2 3q5-1 8 2 3-3 8-2v13q-5-1-8 2-3-3-8-2Zm8 2v13"/></symbol>
+    <symbol id="terminal" viewBox="0 0 20 20"><path d="m3 5 5 5-5 5m7 0h7"/></symbol>
+  </svg>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap masthead">
+      <a class="brand" href="#top"><img src="mark.svg" width="34" height="34" alt="">XSlim</a>
+      <span class="version">2.2.0 dev</span>
+      <nav id="navigation" aria-label="Main navigation">
+        <a href="#guide">Quick start</a>
+        <a href="#principles">How it works</a>
+        <a href="#replay">Verify &amp; replay</a>
+        <a href="#faq">FAQ</a>
+        <a href="#resources">Docs</a>
+      </nav>
+      <div class="tools">
+        <a href="index_zh.html" class="language" lang="zh-CN"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="10" cy="10" r="8.25"/><ellipse cx="10" cy="10" rx="3.6" ry="8.25"/><path d="M2 10h16"/></svg>中文</a>
+        <a href="https://github.com/spacemit-com/xslim" class="github" aria-label="XSlim · GitHub"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .7a11.6 11.6 0 0 0-3.7 22.6c.58.1.8-.25.8-.56V20.6c-3.25.7-3.94-1.38-3.94-1.38-.53-1.34-1.3-1.7-1.3-1.7-1.06-.73.08-.71.08-.71 1.17.09 1.8 1.21 1.8 1.21 1.04 1.8 2.74 1.28 3.41.98.1-.76.41-1.27.75-1.56-2.6-.3-5.32-1.3-5.32-5.78 0-1.28.46-2.32 1.21-3.14-.12-.3-.52-1.48.11-3.08 0 0 .98-.31 3.2 1.2a11.6 11.6 0 0 1 5.84 0c2.23-1.51 3.2-1.2 3.2-1.2.64 1.6.24 2.78.12 3.08.75.82 1.2 1.86 1.2 3.14 0 4.5-2.73 5.47-5.33 5.76.42.37.8 1.07.8 2.17v3.22c0 .3.2.67.8.55A11.6 11.6 0 0 0 12 .7Z"/></svg><span>GitHub</span></a>
+        <button type="button" id="toggle" aria-controls="navigation" aria-expanded="false" aria-label="Navigation"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#menu"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero" aria-labelledby="title">
+      <div class="wrap">
+        <h1 id="title"><span>Agent-driven</span> ONNX quantization</h1>
+        <p>Specify accuracy and latency goals in dsh, Codex or Claude Code. Your agent uses XSlim to tune, verify and reproduce models for SpacemiT hardware.</p>
+        <a class="primary" href="#guide">Set up Agent Mode<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#arrow"/></svg></a>
+        <div class="pipeline">
+          <a href="#inputs"><img src="tensor.svg" width="300" height="256" alt=""><span>Float ONNX<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#arrow"/></svg></span></a>
+          <a href="#principles"><img src="engine.svg" width="300" height="256" alt=""><span>XSlim tuning<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#arrow"/></svg></span></a>
+          <a href="#replay"><img src="mixed.svg" width="300" height="256" alt=""><span>Mixed precision<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#arrow"/></svg></span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap section" id="guide">
+      <h2>Start in your model project</h2>
+      <p>XSlim quantizes trained ONNX models without retraining. The xslim-tune skill guides your agent through the local CLI. You can also run the same policies in Python.</p>
+      <div class="step" id="install">
+        <div class="explain">
+          <h3>Install the skill in your project</h3>
+          <p>Choose your host. In the XSlim 2.2.0 source root, set <code>PROJECT</code> to an existing model directory. Run the commands and check that <code>result.version</code> is 2.2.0 and <code>config_versions</code> includes 2.</p>
+          <p>Reopen the project in your host. Check that the session can find <code>xslim</code> on PATH and ask it to inspect your ONNX file with <code>xslim-tune</code>.</p>
+          <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/plugins/README.md">Plugin installation and discovery<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        </div>
+        <div class="panel terminal" data-switch="host">
+          <div class="bar">
+            <div class="tabs" role="group" aria-label="Host">
+              <button type="button" data-value="codex" aria-pressed="true">Codex</button>
+              <button type="button" data-value="dsh" aria-pressed="false">dsh</button>
+              <button type="button" data-value="claude" aria-pressed="false">Claude Code</button>
+            </div>
+            <button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>Copy</span></button>
+          </div>
+          <pre><code data-copy><b>PROJECT</b>=../my-model
+python -m pip install .
+xslim capabilities --json
+python plugins/install.py --host <strong id="host">codex</strong> --project <b>"$PROJECT"</b></code></pre>
+          <div class="path"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#folder"/></svg><code id="path">.agents/skills/xslim-tune/SKILL.md</code></div>
+          <p data-option="codex">Start Codex in the trusted project root that contains .agents/.</p>
+          <p hidden data-option="dsh">Enable the filesystem skill provider in the active dsh profile.</p>
+          <p hidden data-option="claude">Use xslim-tune for this project install. The native plugin uses xslim:xslim-tune.</p>
+        </div>
+      </div>
+      <div class="step" id="inputs">
+        <div class="explain">
+          <h3>Separate the data before tuning</h3>
+          <p>Keep the original floating model, external weights and deployment preprocessing. V2 needs an in-memory model under 2 GB. Provide real inputs with their original shapes and types.</p>
+          <p>Split by original sample. Each line of a list points to a file relative to that list. Keep the validation split untouched until the agent freezes a candidate.</p>
+          <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/evaluator_v2.md">Input and evaluation requirements<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        </div>
+        <div class="files" data-switch="format">
+          <div class="tabs" role="group" aria-label="Input format">
+            <button type="button" data-value="npy" aria-pressed="true">Single input · NPY</button>
+            <button type="button" data-value="npz" aria-pressed="false">Multiple inputs · NPZ</button>
+          </div>
+          <dl>
+            <div><dt><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#file"/></svg><code>model.onnx</code></dt><dd>Floating-point source</dd></div>
+            <div><dt><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#file"/></svg><code>data/calibration.txt</code></dt><dd>Static INT8 only</dd></div>
+            <div><dt><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#file"/></svg><code>data/tuning.txt</code></dt><dd>Compare candidates</dd></div>
+            <div><dt><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#file"/></svg><code>data/validation.txt</code></dt><dd>Final acceptance</dd></div>
+            <div><dt><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#file"/></svg><code>data/labels.json</code></dt><dd>Labeled task evaluation</dd></div>
+          </dl>
+          <p data-option="npy">One preprocessed array per file, e.g. <code>inputs/a.npy</code>. Use <code>inputs.format = "npy"</code> in the goal.</p>
+          <p hidden data-option="npz">Each <code>.npz</code> contains every input by ONNX name. Set <code>inputs.format = "npz"</code>. For static INT8, give every input <code>file_type = "npz"</code> and the same calibration list.</p>
+        </div>
+      </div>
+      <div class="step" id="prompt" data-switch="goal">
+        <div class="explain">
+          <h3>Describe what counts as a pass</h3>
+          <p>Prefer a labeled task metric. If only real inputs are available, set output tolerances against FP32. The form edits the request locally. Copy it into your agent session to run it.</p>
+          <div class="tabs" role="group" aria-label="Acceptance criterion">
+            <button type="button" data-value="task" aria-pressed="true">Task metric</button>
+            <button type="button" data-value="numeric" aria-pressed="false">FP32 agreement</button>
+          </div>
+          <div class="fields">
+            <label>Model path<input type="text" id="model" placeholder="model.onnx" autocomplete="off" maxlength="200"></label>
+            <label>Data directory<input type="text" id="data-dir" placeholder="data/" autocomplete="off" maxlength="200"></label>
+            <div><label>Device and threads<input type="text" id="target" placeholder="[device and threads]" autocomplete="off" maxlength="200"></label></div>
+            <div data-option="task"><label>Task metric and tolerance against FP32<input type="text" id="metric" placeholder="[metric, direction and tolerance]" autocomplete="off" maxlength="200"></label></div>
+            <div hidden data-option="numeric"><label>Per-output FP32 comparison<input type="text" id="tolerance" placeholder="[cosine, NMSE, near-zero tolerance]" autocomplete="off" maxlength="200"></label></div>
+            <label>P95 limit (ms)<input type="text" id="latency" placeholder="[limit]" autocomplete="off" maxlength="200"></label>
+            <label>Time budget (min)<input type="text" id="minutes" placeholder="[minutes]" autocomplete="off" maxlength="200"></label>
+          </div>
+        </div>
+        <div class="panel prompt">
+          <div class="bar"><span><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#terminal"/></svg>Request for your agent</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>Copy</span></button></div>
+          <p data-copy>Use xslim-tune to optimize <span data-field="model">model.onnx</span> using real inputs in <span data-field="data-dir">data/</span> and deployment preprocessing. Target SpacemiT EP ORT Default on <span data-field="target">[device and threads]</span>.
+<span data-option="task">Evaluate against the labels. Relative to FP32, require <span data-field="metric">[metric, direction and tolerance]</span>.</span><span data-option="numeric" hidden>Compare each output to FP32 with <span data-field="tolerance">[cosine, NMSE, near-zero tolerance]</span>. Match non-floating outputs exactly and mark task accuracy as unverified.</span> Keep P95 latency within <span data-field="latency">[limit]</span> ms. Minimize P50 latency in <span data-field="minutes">[minutes]</span> minutes.
+Keep a floating-point control and test eligible static and dynamic INT8 routes separately. Freeze the selection before evaluating the independent holdout on the target. Deliver a passing model, report and replay files, or explain the unmet conditions.</p>
+          <div class="prompt-foot">Fill in any remaining brackets before sending.</div>
+        </div>
+      </div>
+      <details class="sequence">
+        <summary>What happens after I send the request?</summary>
+        <p>After <code>inspect</code>, the agent prepares a goal and a policy per candidate. Adapt the sample files to your real input shapes and thresholds. Start a fresh workspace once with <code>prepare</code>. The agent repeats <code>plan</code>, <code>quantize</code> and <code>evaluate</code> for each policy before device checks.</p>
+        <div>
+          <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/samples/v2/goal-task.json">Task goal<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+          <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/samples/v2/goal-numeric.json">Numerical goal<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+          <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/samples/v2/float.json">Floating policy<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        </div>
+        <div class="panel terminal">
+          <div class="bar"><span>First candidate in a new workspace</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>Copy</span></button></div>
+          <pre><code data-copy>xslim prepare --goal goal.json --json
+xslim plan --workspace run -c float.json --json
+xslim quantize --workspace run --json
+xslim evaluate --workspace run --json</code></pre>
+        </div>
+      </details>
+    </section>
+
+    <section id="principles" class="dark">
+      <div class="wrap section">
+        <h2>How the agent assigns precision</h2>
+        <p>The agent proposes candidates based on graph structure, operator support and your locks. XSlim validates each policy and converts the original model. Switch routes to see one possible plan for the same graph.</p>
+        <div class="experiment" data-switch="mode">
+          <div class="tabs" role="group" aria-label="Precision route">
+            <button type="button" data-value="static" aria-pressed="true">Static INT8</button>
+            <button type="button" data-value="dynamic" aria-pressed="false">Dynamic INT8</button>
+            <button type="button" data-value="none" aria-pressed="false">Floating point</button>
+          </div>
+          <ol class="graph" aria-label="Illustrative ONNX operator precisions">
+            <li><span>Conv</span><b data-precision="int8">INT8</b></li>
+            <li><span>Relu</span><b data-precision="int8">INT8</b></li>
+            <li><span>Flatten</span><b data-precision="fp16">FP16</b></li>
+            <li><span>MatMul</span><b data-precision="fp16">FP16</b></li>
+            <li><span>Softmax</span><b data-precision="fp32">FP32</b></li>
+          </ol>
+          <div class="route-info">
+            <div aria-live="polite">
+              <p data-option="static">Static INT8 calibrates selected subgraphs using real samples. Here Conv and Relu share a static region. Flatten and MatMul stay in FP16, and the rule locks Softmax to FP32.</p>
+              <p data-option="dynamic" hidden>Dynamic INT8 sets activation ranges at runtime for eligible MatMul operations with a constant 2D right operand. This route needs no static calibration. The other operators keep their floating-point assignments.</p>
+              <p data-option="none" hidden>The floating-point control uses FP16 where supported, falls back to FP32 and keeps Softmax locked to FP32. Compare each candidate against the original FP32 model on the same inputs.</p>
+            </div>
+            <a class="link" id="policy-example" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/samples/v2/static.json">Full policy sample<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+          </div>
+          <details class="policy">
+            <summary>Inspect the configuration for this diagram</summary>
+            <p>This v2 example assumes those operators and names the input model <code>model.onnx</code>. Save it as <code>policy.json</code> and preview with <code>xslim plan -c policy.json --json</code>. Adapt the matches to your graph. Static conversion also requires calibration inputs.</p>
+            <div class="panel terminal">
+              <div class="bar"><span>policy.json</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>Copy</span></button></div>
+              <pre tabindex="0" role="region" aria-label="policy.json"><code data-copy></code></pre>
+            </div>
+          </details>
+        </div>
+        <p class="aside">Each candidate uses a single INT8 route or floating point only. The illustration describes a plan. Check the exported graph and device evidence to confirm deployment behavior.</p>
+      </div>
+    </section>
+
+    <section class="wrap section split" id="tuning">
+      <div>
+        <h2>Trace an accuracy drop</h2>
+        <p>Use tuning inputs to compare one change at a time. The agent chooses the next experiment. XSlim measures it and records the remaining budget.</p>
+        <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/calibration_v2.md">Calibration and error attribution<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+      </div>
+      <div class="accordion">
+        <details open>
+            <summary>Did the error start upstream?</summary>
+            <p>Run a floating region on both the clean reference and the actual upstream inputs. This isolates upstream drift. On the same upstream input, compare the floating and quantized region to measure local error. Restore a sensitive group to FP16 or FP32 and check the full model again.</p>
+          </details>
+        <details>
+            <summary>Which change should the agent try?</summary>
+            <p>Compare weight-only, activation-only and joint quantization against the same floating reference. For sensitive weights, compare supported granularities. For static activations, try other calibration ranges. For dynamic activations, compare a floating fallback. Check the joint result for interactions.</p>
+          </details>
+        <details>
+            <summary>When is a local search enough?</summary>
+            <p>Static regions reuse boundary inputs within a conversion. Calibration methods share statistics. Screen at tensor level, then use <code>search-local</code> with captured inputs to compare operator or block outputs. Validate the shortlisted policies on the full graph. Identical complete conversions can hit the workspace cache.</p>
+          </details>
+        <details>
+            <summary>What transfers to another model?</summary>
+            <p>Recipes are starting points matched by structural role. Verify each suggestion in its current environment. Keep negative results. Shared contributions require review. To turn off cross-run reuse, set <code>XSLIM_KNOWLEDGE_MODE=isolated</code> before launching the host.</p>
+          </details>
+      </div>
+    </section>
+    <section class="tinted" id="replay">
+      <div class="wrap section">
+        <h2>From a candidate to a reproducible model</h2>
+        <p>The agent runs these steps using the local CLI. Use the commands to follow its work or continue independently. The examples assume a workspace named <code>run</code>.</p>
+        <div class="review" data-switch="phase">
+          <div class="tabs" role="group" aria-label="Workflow stage">
+            <button type="button" data-value="progress" aria-pressed="true">Progress</button>
+            <button type="button" data-value="board" aria-pressed="false">Device</button>
+            <button type="button" data-value="seal" aria-pressed="false">Accept</button>
+            <button type="button" data-value="export" aria-pressed="false">Export</button>
+            <button type="button" data-value="rebuild" aria-pressed="false">Replay</button>
+          </div>
+          <div class="phases">
+            <div class="phase" data-option="progress">
+              <div><h3>Compare before choosing</h3><p>Check <code>result.current</code>, <code>candidates</code> and <code>used</code>. Compare measured quality and latency under the same conditions. After an interruption, ask the agent to continue in the same workspace with <code>xslim resume --workspace run --json</code>.</p></div>
+              <div class="panel terminal">
+                <div class="bar"><span><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#terminal"/></svg> XSlim CLI</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>Copy</span></button></div>
+                <pre><code data-copy>xslim status --workspace run --json
+xslim compare --workspace run --json</code></pre>
+              </div>
+            </div>
+            <div class="phase" data-option="board" hidden>
+              <div><h3>Measure on the actual target</h3><p>Run on the target with SpacemiT EP ORT Default. Set <code>SPACEMIT_EP_LIB</code> to the matching local EP library. The runner does not connect to the device remotely. CPU-only results are diagnostic. Check <code>device_verified</code>.</p></div>
+              <div class="panel terminal">
+                <div class="bar"><span><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#terminal"/></svg> XSlim CLI</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>Copy</span></button></div>
+                <pre><code data-copy>xslim evaluate --workspace run \
+  --ep-lib "$SPACEMIT_EP_LIB" --json
+xslim benchmark --workspace run \
+  --ep-lib "$SPACEMIT_EP_LIB" --json</code></pre>
+              </div>
+            </div>
+            <div class="phase" data-option="seal" hidden>
+              <div><h3>Seal only the selected candidate</h3><p>Reserve a full conversion and a board trial. Finalization rebuilds the current candidate, checks its digest and measures on the independent holdout and target. Once sealed, the run cannot switch candidates. Check for <code>delivered</code> before exporting.</p></div>
+              <div class="panel terminal">
+                <div class="bar"><span><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#terminal"/></svg> XSlim CLI</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>Copy</span></button></div>
+                <pre><code data-copy>xslim finalize --workspace run \
+  --ep-lib "$SPACEMIT_EP_LIB" --json</code></pre>
+              </div>
+            </div>
+            <div class="phase" data-option="export" hidden>
+              <div><h3>Keep the whole delivery</h3><p>Export to a new directory. Check <code>report.md</code> and <code>verify.json</code> alongside the ONNX model. Keep the original model, its external weights, the goal and evaluation data separately.</p></div>
+              <div class="panel terminal">
+                <div class="bar"><span><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#terminal"/></svg> XSlim CLI</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>Copy</span></button></div>
+                <pre><code data-copy>xslim export --workspace run -o delivery --json</code></pre>
+              </div>
+            </div>
+            <div class="phase" data-option="rebuild" hidden>
+              <div><h3>Rebuild without an agent</h3><p>Use the original ONNX model and keep all files referenced by <code>manifest.json</code> together. Choose a new output path. Replay checks the model digest offline. Use <code>verify</code> with the same goal, inputs and target to repeat acceptance.</p></div>
+              <div class="panel terminal">
+                <div class="bar"><span><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#terminal"/></svg> XSlim CLI</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>Copy</span></button></div>
+                <pre><code data-copy>xslim replay --manifest delivery/manifest.json \
+  -i model.onnx -o rebuilt.onnx --json</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+        <dl class="states">
+          <div><dt><code>delivered</code></dt><dd>The agreed checks passed. Read the report for the scope of validation.</dd></div>
+          <div><dt><code>pending</code></dt><dd>Evidence is missing. Check inputs, device and library availability.</dd></div>
+          <div><dt><code>infeasible</code></dt><dd>Measured quality or performance missed the target. Keep the failed result.</dd></div>
+          <div><dt><code>failed</code></dt><dd>Execution failed. Inspect the error and budget before retrying.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="wrap section split" id="faq">
+      <div>
+        <h2>Common questions</h2>
+        <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/agent_workflow.md">Full workflow and troubleshooting<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+      </div>
+      <div class="accordion">
+        <details>
+            <summary>What if the host cannot find the skill?</summary>
+            <p>Open the root where you ran the project installer. Check the skill path shown above, the active profile and project trust settings. Run <code>xslim capabilities --json</code> in the same session. If needed, follow the plugin guide to load a native plugin.</p>
+          </details>
+        <details>
+            <summary>Can I start without labels or a board?</summary>
+            <p>Start with inspection and local comparisons. Real inputs can support numerical checks against FP32. Task accuracy remains unverified without a task evaluation. A mandatory task metric still needs evidence, and board performance stays pending until measured on the target.</p>
+          </details>
+        <details>
+            <summary>How do the goal and precision policy differ?</summary>
+            <p><code>goal.json</code> sets the acceptance criteria, routes and budgets for the entire workspace using schema version 1. A version 2 policy describes one candidate. The agent can change that policy between trials while keeping the goal fixed.</p>
+          </details>
+        <details>
+            <summary>Why did my INT8 request produce a floating model?</summary>
+            <p>Inspect the plan for <code>coverage.status = no_int8_target</code>. Unsupported defaults follow the declared fallback order. Unsupported explicit rules fail during planning. Check operator support, constant weights and matching rules before trying another policy.</p>
+          </details>
+        <details>
+            <summary>Can I rebuild from config.resolved.json alone?</summary>
+            <p>The file summarizes decisions. Replay also needs the original model and weights, the manifest, <code>frozen.pb</code> and the plan and report bound to the manifest. Keep the full delivery folder.</p>
+          </details>
+      </div>
+    </section>
+    <section class="wrap section" id="resources">
+      <h2>Documentation</h2>
+      <div class="library">
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/plugins/README.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>Install the plugin<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/agent_workflow.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>Agent workflow<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/configuration.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>Configuration reference<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/static_region.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>Static subgraphs<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/calibration_v2.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>Calibration and attribution<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/evaluator_v2.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>Evaluation and target checks<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/knowledge.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>Recipes and local knowledge<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/samples/README.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>Prepare inputs and goals<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <a class="brand" href="#top"><img src="mark.svg" width="34" height="34" alt="">XSlim</a>
+      <span>SpacemiT</span>
+      <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/README.md">Documentation index<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+      <a href="https://github.com/spacemit-com/xslim/blob/main/LICENSE">Apache 2.0</a>
+      <a class="up" href="#top" aria-label="Back to top"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#arrow"/></svg></a>
+    </div>
+  </footer>
+</body>
+</html>

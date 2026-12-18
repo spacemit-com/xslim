@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 256" fill="none">
+  <defs>
+    <linearGradient id="glass" x2=".74" y2="1">
+      <stop stop-color="#83b8ff"/><stop offset=".42" stop-color="#dfedff"/>
+      <stop offset=".81" stop-color="#98c5ff"/><stop offset="1" stop-color="#70a3fa"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".95" y2="0">
+      <stop stop-color="#4880eb"/><stop offset=".12" stop-color="#92c6ff"/>
+      <stop offset=".51" stop-color="#3671ea"/><stop offset=".53" stop-color="#1356e7"/>
+      <stop offset="1" stop-color="#6fa8fc"/>
+    </linearGradient>
+    <linearGradient id="face" x2=".92" y2=".67">
+      <stop stop-color="#bfdfff"/><stop offset=".55" stop-color="#f1faff"/>
+      <stop offset="1" stop-color="#b5d5ff"/>
+    </linearGradient>
+    <pattern id="grid" width="13" height="13" patternUnits="userSpaceOnUse" patternTransform="matrix(1 .5 -1 .5 0 0)">
+      <path d="M0 13V0H13" stroke="#3981ec" stroke-width="1.2"/>
+    </pattern>
+    <filter id="blur" x="-40%" y="-80%" width="180%" height="260%">
+      <feGaussianBlur stdDeviation="11"/>
+    </filter>
+    <path id="sheet" d="M-115 62Q-123 58-115 54L-8 1Q0-3 8 1L115 54Q123 58 115 62L8 115Q0 119-8 115Z"/>
+    <g id="layer">
+      <path d="M-119 58V68Q-119 71-115 73L-8 126Q0 130 8 126L115 73Q119 71 119 68V58Z" stroke="#4383fb" fill="url(#rim)"/>
+      <use href="#sheet" fill="url(#glass)" stroke="#326feb"/>
+      <use href="#sheet" fill="url(#grid)"/>
+      <path d="M-114 62-8 115Q0 119 8 115L114 62" stroke="#f5ffff" stroke-width="2"/>
+    </g>
+  </defs>
+  <g transform="translate(150 23)">
+    <use href="#sheet" y="103" filter="url(#blur)" fill="#548cfc" opacity=".43"/>
+    <use href="#layer" y="84"/>
+    <use href="#sheet" y="76" fill="#3672e0" opacity=".56" filter="url(#blur)"/>
+    <use href="#layer" y="56"/>
+    <use href="#sheet" y="48" fill="#3672e0" opacity=".56" filter="url(#blur)"/>
+    <use href="#layer" y="28"/>
+    <use href="#sheet" y="19" fill="#3672e0" opacity=".5" filter="url(#blur)"/>
+    <use href="#layer"/>
+    <use href="#sheet" fill="url(#face)" stroke="#8fb6ff"/>
+    <use href="#sheet" fill="url(#grid)"/>
+    <path d="m-78 52 39-19.5L0 52l-39 19.5Zm104 13 13-6.5 13 6.5-13 6.5Z" fill="#3475ff" opacity=".36"/>
+    <path d="M-115 62-8 115Q0 119 8 115L115 62" stroke="#fff" stroke-width="2"/>
+  </g>
+</svg>

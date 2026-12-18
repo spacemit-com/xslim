@@ -1,0 +1,10 @@
+{
+  "name": "xslim",
+  "version": "2.2.0",
+  "description": "Inspect and tune ONNX models for SpacemiT with XSlim 2.2.",
+  "author": {
+    "name": "SpacemiT"
+  },
+  "license": "Apache-2.0",
+  "skills": "./skills"
+}

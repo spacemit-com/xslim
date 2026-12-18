@@ -1,0 +1,549 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "XSlim 2.2.0 · precision_policy v2 (design draft)",
+  "description": "仅检查配置中的 precision_policy。模型映射、能力约束、引用、冲突和数据依赖需由语义检查处理。",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "int8_mode": {
+      "enum": [
+        "static",
+        "dynamic",
+        "none"
+      ]
+    },
+    "default": {
+      "oneOf": [
+        {
+          "enum": [
+            "int8",
+            "fp16",
+            "fp32"
+          ]
+        },
+        {
+          "$ref": "#/$defs/profileName"
+        }
+      ]
+    },
+    "fallback": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "int8",
+          "fp16",
+          "fp32"
+        ]
+      },
+      "uniqueItems": true,
+      "minItems": 1
+    },
+    "profiles": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/profileName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/profile"
+      },
+      "minProperties": 1
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    }
+  },
+  "required": [
+    "int8_mode",
+    "default"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "int8_mode": {
+            "const": "none"
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "default": {
+            "enum": [
+              "fp16",
+              "fp32"
+            ]
+          },
+          "fallback": {
+            "items": {
+              "enum": [
+                "fp16",
+                "fp32"
+              ]
+            }
+          },
+          "rules": {
+            "items": {
+              "properties": {
+                "use": {
+                  "enum": [
+                    "fp16",
+                    "fp32"
+                  ]
+                },
+                "allowed": {
+                  "items": {
+                    "enum": [
+                      "fp16",
+                      "fp32"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "not": {
+          "required": [
+            "profiles"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "int8_mode": {
+            "const": "dynamic"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "profiles": {
+            "additionalProperties": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "activation"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "bias"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "profileName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "not": {
+        "enum": [
+          "int8",
+          "fp16",
+          "fp32",
+          "dyn_int8",
+          "dynint8",
+          "dynamic_int8",
+          "static_int8",
+          "weight_only_int8",
+          "w8a8",
+          "auto"
+        ]
+      }
+    },
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "subgraph": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true,
+              "minItems": 1
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true,
+              "minItems": 1
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ]
+        },
+        "op_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "op_types": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "name_glob": {
+          "type": "string",
+          "minLength": 1
+        },
+        "constant_inputs": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "node_id"
+          ],
+          "maxProperties": 1
+        },
+        {
+          "required": [
+            "name"
+          ],
+          "maxProperties": 1
+        },
+        {
+          "required": [
+            "subgraph"
+          ],
+          "maxProperties": 1
+        },
+        {
+          "anyOf": [
+            {
+              "required": [
+                "op_type"
+              ]
+            },
+            {
+              "required": [
+                "op_types"
+              ]
+            },
+            {
+              "required": [
+                "name_glob"
+              ]
+            }
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "name"
+                ]
+              },
+              {
+                "required": [
+                  "node_id"
+                ]
+              },
+              {
+                "required": [
+                  "subgraph"
+                ]
+              },
+              {
+                "required": [
+                  "op_type",
+                  "op_types"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "match": {
+          "$ref": "#/$defs/match"
+        },
+        "use": {
+          "oneOf": [
+            {
+              "enum": [
+                "int8",
+                "fp16",
+                "fp32"
+              ]
+            },
+            {
+              "$ref": "#/$defs/profileName"
+            }
+          ]
+        },
+        "allowed": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "int8",
+              "fp16",
+              "fp32"
+            ]
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "locked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "match",
+        "use"
+      ]
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "const": "int8"
+        },
+        "weight": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dtype": {
+              "const": "int8"
+            },
+            "symmetric": {
+              "type": "boolean"
+            },
+            "granularity": {
+              "enum": [
+                "per_tensor",
+                "per_channel"
+              ]
+            }
+          },
+          "minProperties": 1
+        },
+        "activation": {
+          "$ref": "#/$defs/activation"
+        },
+        "bias": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dtype": {
+              "enum": [
+                "fp32",
+                "int32"
+              ]
+            }
+          },
+          "required": [
+            "dtype"
+          ]
+        }
+      },
+      "required": [
+        "mode"
+      ]
+    },
+    "candidate": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "method": {
+              "enum": [
+                "default",
+                "minmax",
+                "mse",
+                "kl"
+              ]
+            }
+          },
+          "required": [
+            "method"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "method": {
+              "const": "percentile"
+            },
+            "value": {
+              "$ref": "#/$defs/pct"
+            }
+          },
+          "required": [
+            "method",
+            "value"
+          ]
+        }
+      ]
+    },
+    "pct": {
+      "type": "number",
+      "minimum": 0.99,
+      "maximum": 1
+    },
+    "activation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dtype": {
+          "enum": [
+            "int8",
+            "uint8"
+          ]
+        },
+        "symmetric": {
+          "type": "boolean"
+        },
+        "granularity": {
+          "const": "per_tensor"
+        },
+        "calibration": {
+          "enum": [
+            "default",
+            "minmax",
+            "kl",
+            "mse",
+            "percentile",
+            "auto"
+          ]
+        },
+        "max_percentile": {
+          "$ref": "#/$defs/pct"
+        },
+        "selection": {
+          "enum": [
+            "tensor",
+            "operator",
+            "block"
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/candidate"
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        }
+      },
+      "minProperties": 1,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "calibration": {
+                "const": "auto"
+              }
+            },
+            "required": [
+              "calibration"
+            ]
+          },
+          "then": {
+            "required": [
+              "selection",
+              "candidates"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "selection"
+                  ]
+                },
+                {
+                  "required": [
+                    "candidates"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "max_percentile"
+            ]
+          },
+          "then": {
+            "properties": {
+              "calibration": {
+                "const": "percentile"
+              }
+            },
+            "required": [
+              "calibration"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

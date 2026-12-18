@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 # Copyright (c) 2023 SpacemiT. All rights reserved.
 import argparse
+import sys
 import json
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="xslim", formatter_class=argparse.RawTextHelpFormatter)
+    parser = argparse.ArgumentParser(
+        prog="xslim", formatter_class=argparse.RawTextHelpFormatter,
+        epilog="V2 subcommands: capabilities, inspect, plan, quantize, analyze, search-local, "
+               "recipe, knowledge, prepare, status, resume, evaluate, benchmark, compare, "
+               "finalize, export, replay, verify. Use xslim COMMAND --help.",
+    )
     parser.add_argument("-c", "--config", required=False, default=None, help="Path to the Xquant Config.")
     parser.add_argument("-i", "--input_path", required=False, default=None, help="Path to the Input ONNX Model.")
     parser.add_argument("-o", "--output_path", required=False, default=None, help="Path to the Output ONNX Model.")
@@ -24,6 +30,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and not argv[0].startswith("-"):
+        from xslim.commands import main as commands_main
+        return commands_main(argv)
     parser = build_parser()
     args = parser.parse_args(argv)
 
