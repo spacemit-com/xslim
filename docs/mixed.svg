@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 256" fill="none">
+  <defs>
+    <filter id="blur" x="-40%" y="-80%" width="180%" height="260%"><feGaussianBlur stdDeviation="10"/></filter>
+    <linearGradient id="blue" x2=".8" y2="1">
+      <stop stop-color="#72c3ff"/><stop offset=".52" stop-color="#3386ff"/><stop offset="1" stop-color="#1d59fb"/>
+    </linearGradient>
+    <linearGradient id="cyan" x2="1" y2="1">
+      <stop stop-color="#cbfffb"/><stop offset=".5" stop-color="#6debea"/><stop offset="1" stop-color="#18cad7"/>
+    </linearGradient>
+    <linearGradient id="ice" x2=".7" y2=".8">
+      <stop stop-color="#bcdfff"/><stop offset=".6" stop-color="#f5fbff"/><stop offset="1" stop-color="#b8d2ff"/>
+    </linearGradient>
+    <g id="int8" stroke-linejoin="round">
+      <path d="M0 0 28 14V34L0 48-28 34V14Z" fill="#1245da" stroke="#1549e8"/>
+      <path d="M-28 14 0 28V48L-28 34Z" fill="#2362f8" stroke="#3c95ff"/>
+      <path d="M0 0 28 14 0 28-28 14Z" fill="url(#blue)" stroke="#abdfff"/>
+    </g>
+    <g id="fp16">
+      <path d="M0 0 56 28V42L0 70-56 42V28Z" fill="#0297c0" stroke="#078fc4"/>
+      <path d="M-56 28 0 56V70L-56 42Z" fill="#12cad9" stroke="#19cce3"/>
+      <path d="M0 0 56 28 0 56-56 28Z" fill="url(#cyan)" stroke="#d0ffff"/>
+      <path d="m-28 14 56 28m0-28-56 28" stroke="#18bcdf" opacity=".7"/>
+    </g>
+    <g id="row">
+      <use href="#int8"/><use href="#int8" x="30" y="15"/><use href="#int8" x="60" y="30"/>
+      <use href="#int8" x="90" y="45"/>
+    </g>
+    <path id="plane" d="M0 0 118 59 0 118-118 59Z"/>
+    <pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse" patternTransform="matrix(1 .5 -1 .5 0 0)">
+      <path d="M0 15V0H15" stroke="#72a3ee" stroke-width="1.4"/>
+    </pattern>
+  </defs>
+  <g transform="translate(150 19)">
+    <use href="#plane" y="111" fill="#6194ff" opacity=".55" filter="url(#blur)"/>
+    <path d="M-118 150 0 209 118 150v10L0 219-118 160Z" fill="#568ef6" stroke="#689eff"/>
+    <path d="M-118 150 0 209v10L-118 160Z" fill="#8abeea"/>
+    <use href="#plane" y="91" fill="url(#ice)" stroke="#fff" stroke-width="2"/>
+    <use href="#plane" y="91" fill="url(#grid)"/>
+    <use href="#plane" y="73" fill="#2891df" opacity=".42" filter="url(#blur)"/>
+    <use href="#fp16" y="53"/><use href="#fp16" x="-60" y="83"/>
+    <use href="#fp16" x="60" y="83"/><use href="#fp16" y="113"/>
+    <use href="#plane" y="35" fill="#0c4ce3" opacity=".38" filter="url(#blur)"/>
+    <use href="#int8" y="9"/><use href="#int8" x="30" y="6"/>
+    <use href="#int8" x="64" y="-4"/><use href="#int8" x="100" y="31"/>
+    <use href="#row" x="-30" y="24"/>
+    <use href="#row" x="-60" y="39"/>
+    <use href="#row" x="-90" y="54"/>
+  </g>
+</svg>

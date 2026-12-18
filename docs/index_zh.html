@@ -4,188 +4,331 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>XSlim · ONNX 量化与 Agent 模式</title>
-  <meta name="description" content="通过 dsh、Codex 或 Claude Code 使用 XSlim，了解 ONNX 混合精度调优、误差分析、板端验收与独立复现。">
+  <meta name="description" content="在 dsh、Codex 或 Claude Code 中启用 XSlim，编写调优请求，比较混合精度策略，验收并复现 ONNX 模型。">
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="alternate" hreflang="en" href="index.html">
   <link rel="stylesheet" href="style.css">
   <script src="page.js" defer></script>
 </head>
 <body id="top">
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="icons" aria-hidden="true">
+    <symbol id="external" viewBox="0 0 20 20"><path d="M5 15 15 5M5 5h10v10"/></symbol>
+    <symbol id="arrow" viewBox="0 0 20 20"><path d="M3 10h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="copy" viewBox="0 0 20 20"><rect x="7" y="7" width="10.5" height="11" rx="2"/><path d="M13 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h1"/></symbol>
+    <symbol id="check" viewBox="0 0 20 20"><path d="m3 10 5 5 9-10"/></symbol>
+    <symbol id="folder" viewBox="0 0 20 20"><path d="M2 5q0-2 2-2h4l2 3h6q2 0 2 2v7q0 2-2 2H4q-2 0-2-2Z"/></symbol>
+    <symbol id="file" viewBox="0 0 20 20"><path d="M4 2h8l4 4v12H4ZM12 2v5h4M7 11h6m-6 3h4"/></symbol>
+    <symbol id="menu" viewBox="0 0 20 20"><path d="M2 5h16M2 10h16M2 15h16"/></symbol>
+    <symbol id="close" viewBox="0 0 20 20"><path d="m4 4 12 12M4 16 16 4"/></symbol>
+    <symbol id="book" viewBox="0 0 20 20"><path d="M2 3q5-1 8 2 3-3 8-2v13q-5-1-8 2-3-3-8-2Zm8 2v13"/></symbol>
+    <symbol id="terminal" viewBox="0 0 20 20"><path d="m3 5 5 5-5 5m7 0h7"/></symbol>
+  </svg>
   <a class="skip" href="#main">跳到正文</a>
   <header>
-    <div class="wrap bar">
-      <a class="brand" href="#top"><img width="34" height="34" src="mark.svg" alt="">XSlim</a>
-      <nav aria-label="主导航">
-        <a href="#guide">使用指南</a>
+    <div class="wrap masthead">
+      <a class="brand" href="#top"><img src="mark.svg" width="34" height="34" alt="">XSlim</a>
+      <span class="version">2.2.0 开发版</span>
+      <nav id="navigation" aria-label="主导航">
+        <a href="#guide">快速上手</a>
         <a href="#principles">工作原理</a>
         <a href="#replay">验收与复现</a>
-        <a href="https://github.com/spacemit-com/xslim/blob/1271f9be91535a596593bfc7bdb0bd95e723569a/doc/README_zh.md">文档 <span aria-hidden="true">↗</span></a>
+        <a href="#faq">常见问题</a>
+        <a href="#resources">文档</a>
       </nav>
       <div class="tools">
-        <a href="index.html" class="language" lang="en">
-          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="10" cy="10" r="8.25"/><ellipse cx="10" cy="10" rx="3.6" ry="8.25"/><path d="M2 10h16"/></svg>
-          EN
-        </a>
-        <a href="https://github.com/spacemit-com/xslim" class="github" aria-label="XSlim · GitHub">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .7a11.6 11.6 0 0 0-3.7 22.6c.58.1.8-.25.8-.56V20.6c-3.25.7-3.94-1.38-3.94-1.38-.53-1.34-1.3-1.7-1.3-1.7-1.06-.73.08-.71.08-.71 1.17.09 1.8 1.21 1.8 1.21 1.04 1.8 2.74 1.28 3.41.98.1-.76.41-1.27.75-1.56-2.6-.3-5.32-1.3-5.32-5.78 0-1.28.46-2.32 1.21-3.14-.12-.3-.52-1.48.11-3.08 0 0 .98-.31 3.2 1.2a11.6 11.6 0 0 1 5.84 0c2.23-1.51 3.2-1.2 3.2-1.2.64 1.6.24 2.78.12 3.08.75.82 1.2 1.86 1.2 3.14 0 4.5-2.73 5.47-5.33 5.76.42.37.8 1.07.8 2.17v3.22c0 .3.2.67.8.55A11.6 11.6 0 0 0 12 .7Z"/></svg>GitHub
-        </a>
+        <a href="index.html" class="language" lang="en"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="10" cy="10" r="8.25"/><ellipse cx="10" cy="10" rx="3.6" ry="8.25"/><path d="M2 10h16"/></svg>EN</a>
+        <a href="https://github.com/spacemit-com/xslim" class="github" aria-label="XSlim · GitHub"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .7a11.6 11.6 0 0 0-3.7 22.6c.58.1.8-.25.8-.56V20.6c-3.25.7-3.94-1.38-3.94-1.38-.53-1.34-1.3-1.7-1.3-1.7-1.06-.73.08-.71.08-.71 1.17.09 1.8 1.21 1.8 1.21 1.04 1.8 2.74 1.28 3.41.98.1-.76.41-1.27.75-1.56-2.6-.3-5.32-1.3-5.32-5.78 0-1.28.46-2.32 1.21-3.14-.12-.3-.52-1.48.11-3.08 0 0 .98-.31 3.2 1.2a11.6 11.6 0 0 1 5.84 0c2.23-1.51 3.2-1.2 3.2-1.2.64 1.6.24 2.78.12 3.08.75.82 1.2 1.86 1.2 3.14 0 4.5-2.73 5.47-5.33 5.76.42.37.8 1.07.8 2.17v3.22c0 .3.2.67.8.55A11.6 11.6 0 0 0 12 .7Z"/></svg><span>GitHub</span></a>
+        <button type="button" id="toggle" aria-controls="navigation" aria-expanded="false" aria-label="导航菜单"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#menu"/></svg></button>
       </div>
     </div>
   </header>
   <main id="main">
     <section class="hero" aria-labelledby="title">
-      <div class="wrap hero-inner">
-        <div class="intro">
-          <div class="version"><i></i> XSlim 2.2.0 <span>开发版</span></div>
-          <h1 id="title">ONNX 量化，<br><em>由 Agent 调优</em></h1>
-          <p>XSlim 是面向 SpacemiT 硬件的 ONNX 训练后量化工具。你给出精度、时延目标和时间预算，Agent 选择混合精度方案，调用 XSlim 在本地转换和验证模型。</p>
-          <div class="actions">
-            <a href="#guide" class="button primary">启用 Agent 模式 <span aria-hidden="true">→</span></a>
-            <a href="#principles" class="button">了解工作原理 <span aria-hidden="true">↓</span></a>
-          </div>
-          <div class="hosts"><span>支持宿主</span> dsh <b>·</b> Codex <b>·</b> Claude Code</div>
-        </div>
-        <div class="art">
-          <img width="620" height="500" src="layers.svg" alt="ONNX 子图可选择 INT8、FP16 或 FP32 三种精度">
+      <div class="wrap">
+        <h1 id="title"><span>Agent</span> 驱动的 <span class="nowrap">ONNX 量化</span></h1>
+        <p>在 dsh、Codex 或 Claude Code 中指定精度、时延和预算。<br>Agent 用 XSlim 调优混合精度，在 SpacemiT 设备上验收，交付可复现的模型。</p>
+        <a class="primary" href="#guide">启用 Agent 模式<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#arrow"/></svg></a>
+        <div class="pipeline">
+          <a href="#inputs"><img src="tensor.svg" width="300" height="256" alt=""><span>浮点 ONNX<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#arrow"/></svg></span></a>
+          <a href="#principles"><img src="engine.svg" width="300" height="256" alt=""><span>XSlim 调优<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#arrow"/></svg></span></a>
+          <a href="#replay"><img src="mixed.svg" width="300" height="256" alt=""><span>混合精度模型<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#arrow"/></svg></span></a>
         </div>
       </div>
     </section>
 
     <section class="wrap section" id="guide">
-      <div class="label">01 <i></i> 使用指南</div>
-      <div class="heading">
-        <h2>在模型工程中启用 Agent 模式</h2>
-        <a class="text-link" href="https://github.com/spacemit-com/xslim/blob/1271f9be91535a596593bfc7bdb0bd95e723569a/plugins/README_zh.md">插件安装指南 <span aria-hidden="true">↗</span></a>
-      </div>
-      <div class="pair">
-        <div>
-          <h3>安装共享技能</h3>
-          <p>选择宿主，将 PROJECT 换成已有的模型工程路径，在 XSlim 2.2.0 源码根目录执行安装命令。随后在模型工程中重开会话，确认宿主能从 PATH 找到 xslim。</p>
-          <p>安装器只在目标工程内复制 xslim-tune 技能。三个宿主通过同一技能调用本地 XSlim 命令行。使用 dsh 时，请先启用文件系统技能提供器。</p>
+      <h2>在模型工程中启用 Agent</h2>
+      <p>XSlim 是面向 ONNX 的训练后量化工具。Agent 通过 <code>xslim-tune</code> 技能调用本地命令行。相同的精度策略也可以用 Python API 执行。</p>
+      <div class="step" id="install">
+        <div class="explain">
+          <h3>把技能装到当前工程</h3>
+          <p>选择宿主，在 XSlim 2.2.0 源码根目录运行命令。将 <code>PROJECT</code> 换成已有的模型工程目录。确认 <code>result.version</code> 为 2.2.0 且 <code>config_versions</code> 包含 2。</p>
+          <p>在模型工程中重开会话，确认宿主能从 PATH 找到 <code>xslim</code>。先让它用 <code>xslim-tune</code> 检查模型的输入、输出和精度支持情况。</p>
+          <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/plugins/README_zh.md">插件安装与技能发现<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
         </div>
         <div class="panel terminal" data-switch="host">
-          <div class="panel-top">
-            <div role="group" aria-label="选择宿主">
+          <div class="bar">
+            <div class="tabs" role="group" aria-label="宿主">
               <button type="button" data-value="codex" aria-pressed="true">Codex</button>
               <button type="button" data-value="dsh" aria-pressed="false">dsh</button>
               <button type="button" data-value="claude" aria-pressed="false">Claude Code</button>
             </div>
-            <button type="button" class="copy" aria-live="polite"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="7" y="7" width="10.5" height="11" rx="2"/><path d="M13 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h1"/></svg><span>复制</span></button>
+            <button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>复制</span></button>
           </div>
-          <pre><code data-copy>PROJECT=../my-model
+          <pre><code data-copy><b>PROJECT</b>=../my-model
 python -m pip install .
 xslim capabilities --json
-python plugins/install.py --host <strong id="host">codex</strong> --project "$PROJECT"</code></pre>
-          <div class="path"><span>安装位置</span><code id="path">.agents/skills/xslim-tune/SKILL.md</code></div>
+python plugins/install.py --host <strong id="host">codex</strong> --project <b>"$PROJECT"</b></code></pre>
+          <div class="path"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#folder"/></svg><code id="path">.agents/skills/xslim-tune/SKILL.md</code></div>
+          <p data-option="codex">从包含 .agents/ 的工程根目录启动 Codex，确认项目信任设置。</p>
+          <p hidden data-option="dsh">在当前 dsh 配置中启用文件系统技能提供器。</p>
+          <p hidden data-option="claude">项目安装使用 xslim-tune。原生插件的技能名为 xslim:xslim-tune。</p>
         </div>
       </div>
-      <div class="pair">
-        <div>
-          <h3>告诉 Agent 验收条件</h3>
-          <p>提供浮点 ONNX、真实样本和部署时的预处理规则。校准集、调优集和最终验证集分开使用。优先提供业务评测脚本与标签。</p>
-          <p>选择验收方式，替换方括号中的内容，再把提示词发给 Agent。任务不明确时，可先让 Agent 根据模型结构和已有代码建议评测指标。</p>
+      <div class="step" id="inputs">
+        <div class="explain">
+          <h3>先划分样本，再开始调优</h3>
+          <p>保留浮点原模型、外部权重和部署时的预处理流程。v2 要求能将模型载入内存，且序列化后小于 2 GB。真实输入要保留完整形状和数据类型。</p>
+          <p>按原始样本划分数据。清单每行填写一个文件路径，相对该清单所在目录解析。独立验证集只在选定并冻结候选后使用。</p>
+          <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/evaluator_v2_zh.md">输入与评测要求<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
         </div>
-        <div class="panel prompt" data-switch="goal">
-          <div class="panel-top">
-            <div role="group" aria-label="验收方式">
-              <button type="button" data-value="task" aria-pressed="true">业务指标</button>
-              <button type="button" data-value="numeric" aria-pressed="false">FP32 一致性</button>
-            </div>
-            <button type="button" class="copy" aria-live="polite"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="7" y="7" width="10.5" height="11" rx="2"/><path d="M13 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h1"/></svg><span>复制</span></button>
+        <div class="files" data-switch="format">
+          <div class="tabs" role="group" aria-label="输入格式">
+            <button type="button" data-value="npy" aria-pressed="true">单输入 · NPY</button>
+            <button type="button" data-value="npz" aria-pressed="false">多输入 · NPZ</button>
           </div>
-          <p data-option="task" data-copy>请用 xslim-tune 优化 [模型路径]，使用 [数据和预处理]。在 [设备和线程数] 上，相对 FP32 的 [业务指标] 下降不超过 [容差]，P95 时延低于 [上限]。在 [时间预算] 内尽量降低 P50 时延。冻结候选后用独立验证集验收，达标时交付模型、报告与复现命令，否则列出未满足的条件。</p>
-          <p hidden data-option="numeric" data-copy>请用 xslim-tune 优化 [模型路径]，使用 [真实输入和预处理]，按 [逐输出指标和阈值] 与 FP32 比较。在 [时间预算] 内满足 [设备、线程数和时延目标]。用独立输入验收，报告明确注明“业务精度未验证”。数值和设备验收均通过后交付模型与复现文件。</p>
+          <dl>
+            <div><dt><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#file"/></svg><code>model.onnx</code></dt><dd>浮点原模型</dd></div>
+            <div><dt><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#file"/></svg><code>data/calibration.txt</code></dt><dd>仅静态 INT8 需要</dd></div>
+            <div><dt><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#file"/></svg><code>data/tuning.txt</code></dt><dd>选型与调优</dd></div>
+            <div><dt><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#file"/></svg><code>data/validation.txt</code></dt><dd>独立验收</dd></div>
+            <div><dt><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#file"/></svg><code>data/labels.json</code></dt><dd>有标签的业务评测</dd></div>
+          </dl>
+          <p data-option="npy">每个文件保存一个预处理后的数组，例如 <code>inputs/a.npy</code>。目标中使用 <code>inputs.format = "npy"</code>。</p>
+          <p hidden data-option="npz">每个 <code>.npz</code> 按模型输入名保存全部张量。目标中使用 <code>inputs.format = "npz"</code>。静态校准的每个输入都用 <code>file_type = "npz"</code> 和同一份清单。</p>
         </div>
       </div>
+      <div class="step" id="prompt" data-switch="goal">
+        <div class="explain">
+          <h3>写下验收目标</h3>
+          <p>有标签时优先用业务指标。只有真实输入时，可约定相对 FP32 的输出容差。下面的表单只在本页生成请求，复制到 Agent 会话中即可使用。</p>
+          <div class="tabs" role="group" aria-label="验收方式">
+            <button type="button" data-value="task" aria-pressed="true">业务指标</button>
+            <button type="button" data-value="numeric" aria-pressed="false">FP32 一致性</button>
+          </div>
+          <div class="fields">
+            <label>模型路径<input type="text" id="model" placeholder="model.onnx" autocomplete="off" maxlength="200"></label>
+            <label>数据目录<input type="text" id="data-dir" placeholder="data/" autocomplete="off" maxlength="200"></label>
+            <div><label>设备与线程数<input type="text" id="target" placeholder="[设备和线程数]" autocomplete="off" maxlength="200"></label></div>
+            <div data-option="task"><label>业务指标与相对 FP32 的容差<input type="text" id="metric" placeholder="[指标、方向与容差]" autocomplete="off" maxlength="200"></label></div>
+            <div hidden data-option="numeric"><label>逐输出一致性要求<input type="text" id="tolerance" placeholder="[余弦、NMSE、近零容差]" autocomplete="off" maxlength="200"></label></div>
+            <label>P95 上限（毫秒）<input type="text" id="latency" placeholder="[上限]" autocomplete="off" maxlength="200"></label>
+            <label>时间预算（分钟）<input type="text" id="minutes" placeholder="[预算]" autocomplete="off" maxlength="200"></label>
+          </div>
+        </div>
+        <div class="panel prompt">
+          <div class="bar"><span><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#terminal"/></svg>给 Agent 的调优请求</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>复制</span></button></div>
+          <p data-copy>请用 xslim-tune 优化 <span data-field="model">model.onnx</span>，使用 <span data-field="data-dir">data/</span> 下的真实样本和部署预处理。目标为 SpacemiT EP ORT Default，<span data-field="target">[设备和线程数]</span>。
+<span data-option="task">使用标签评测。相对 FP32，要求<span data-field="metric">[指标、方向与容差]</span>。</span><span data-option="numeric" hidden>逐输出对照 FP32，采用<span data-field="tolerance">[余弦、NMSE、近零容差]</span>。非浮点输出精确匹配，报告注明“业务精度未验证”。</span>P95 时延不超过 <span data-field="latency">[上限]</span> 毫秒，在 <span data-field="minutes">[预算]</span> 分钟内尽量降低 P50 时延。
+保留浮点对照，分别比较适用的静态和动态 INT8 方案。先冻结候选，再在目标机上用独立验证集验收。达标后交付模型、报告和复现文件，否则列出未满足的条件。</p>
+          <div class="prompt-foot">发送前补齐方括号中的内容。</div>
+        </div>
+      </div>
+      <details class="sequence">
+        <summary>发送请求后，Agent 会做什么？</summary>
+        <p>Agent 先用 <code>inspect</code> 检查模型，再拟定统一的目标文件和每个候选的精度配置。样例中的张量名称、形状和阈值需按项目调整。新工作区只需执行一次 <code>prepare</code>，随后对每个候选分别规划、转换和评测，入围后再做板端验证。</p>
+        <div>
+          <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/samples/v2/goal-task.json">业务目标样例<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+          <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/samples/v2/goal-numeric.json">数值目标样例<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+          <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/samples/v2/float.json">浮点策略样例<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        </div>
+        <div class="panel terminal">
+          <div class="bar"><span>新工作区的首个浮点候选</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>复制</span></button></div>
+          <pre><code data-copy>xslim prepare --goal goal.json --json
+xslim plan --workspace run -c float.json --json
+xslim quantize --workspace run --json
+xslim evaluate --workspace run --json</code></pre>
+        </div>
+      </details>
     </section>
 
-    <section class="tinted" id="principles">
+    <section id="principles" class="dark">
       <div class="wrap section">
-        <div class="label">02 <i></i> 工作原理</div>
-        <h2>Agent 如何选择精度</h2>
-        <div class="pair">
-          <div>
-            <p>Agent 决定每轮尝试什么，XSlim 负责检查计划、转换模型、记录测量结果。你也可以直接使用 JSON 配置，通过 Python API 或命令行执行同一套策略。</p>
-            <div class="route" data-switch="mode">
-              <div role="group" aria-label="精度路线">
-                <button type="button" data-value="static" aria-pressed="true">静态 INT8</button>
-                <button type="button" data-value="dynamic" aria-pressed="false">动态 INT8</button>
-                <button type="button" data-value="none" aria-pressed="false">浮点</button>
-              </div>
-              <div class="flow" aria-hidden="true">
-                <span>FP32</span><i></i><span class="bit">INT8</span><i></i><span>FP16</span><i></i><span>FP32</span>
-              </div>
-              <p data-option="static">静态 INT8 用真实校准数据确定所选子图的激活范围。敏感区域可以保留 FP16 或 FP32。</p>
-              <p hidden data-option="dynamic">动态 INT8 对满足条件且右侧为常量的二维 MatMul，在运行时量化激活。其他区域可使用 FP16 或 FP32。</p>
-              <p hidden data-option="none">保留 FP32 原模型作为参考。在单独的浮点方案中，支持的区域可以使用 FP16，其余部分保留 FP32。</p>
+        <h2>Agent 如何分配精度</h2>
+        <p>Agent 根据模型结构、算子支持情况和你锁定的规则提出候选，XSlim 检查策略并从原图转换。切换下方路线，查看同一张示意图中各算子的精度如何变化。</p>
+        <div class="experiment" data-switch="mode">
+          <div class="tabs" role="group" aria-label="精度路线">
+            <button type="button" data-value="static" aria-pressed="true">静态 INT8</button>
+            <button type="button" data-value="dynamic" aria-pressed="false">动态 INT8</button>
+            <button type="button" data-value="none" aria-pressed="false">浮点</button>
+          </div>
+          <ol class="graph" aria-label="ONNX 算子精度示意">
+            <li><span>Conv</span><b data-precision="int8">INT8</b></li>
+            <li><span>Relu</span><b data-precision="int8">INT8</b></li>
+            <li><span>Flatten</span><b data-precision="fp16">FP16</b></li>
+            <li><span>MatMul</span><b data-precision="fp16">FP16</b></li>
+            <li><span>Softmax</span><b data-precision="fp32">FP32</b></li>
+          </ol>
+          <div class="route-info">
+            <div aria-live="polite">
+              <p data-option="static">静态 INT8 用真实样本校准选中的子图。这里将 Conv 与 Relu 放进同一个静态区域，Flatten 和 MatMul 使用 FP16，Softmax 锁定为 FP32。</p>
+              <p data-option="dynamic" hidden>动态 INT8 在运行时量化激活。此处 MatMul 的右侧是符合条件的二维常量权重，因此可以使用动态量化。其余算子使用浮点，无需静态校准。</p>
+              <p data-option="none" hidden>浮点对照在支持的区域使用 FP16，默认策略不适用时回退到 FP32。Softmax 继续锁定为 FP32。所有候选都在相同输入上与原始 FP32 模型比较。</p>
             </div>
-            <p class="note">图中精度分配仅作示意。静态和动态 INT8 确定激活范围的时机不同，XSlim 将它们分成独立方案评测。</p>
+            <a class="link" id="policy-example" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/samples/v2/static.json">完整策略样例<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
           </div>
-          <div class="decisions">
-            <details open>
-              <summary><span>01</span>识别模型结构，建立基线</summary>
-              <p>XSlim 记录图结构、输入形状和算子角色。Agent 核对输入约定、指标、阈值、设备与预算，在同一套真实输入上建立 FP32 基线。</p>
-            </details>
-            <details>
-              <summary><span>02</span>按图结构选择候选方案</summary>
-              <p>Agent 根据结构角色匹配 Recipe，核对算子支持情况，按组指定精度并保留用户锁定项。XSlim 校验精度策略，记录回退原因，每个方案都从原始浮点模型生成。</p>
-            </details>
-            <details>
-              <summary><span>03</span>区分上游误差与算子自身误差</summary>
-              <p>用浮点参考输入和候选模型的上游输出来回放敏感区域，再分别启用权重与激活量化。Agent 根据误差来源调整权重粒度、尝试其他校准方法或恢复浮点，再实测改动后的效果。</p>
-            </details>
-            <details>
-              <summary><span>04</span>先做局部筛选，再验证整图</summary>
-              <p>静态量化采集子图边界输入，多种校准方法共享统计数据。先按张量筛选，再按需比较算子或区块的输出。工作区可复用相同的转换结果。Agent 为最终整图验证和板端实测预留预算。</p>
-            </details>
-            <details>
-              <summary><span>05</span>把可复用的经验留在本地</summary>
-              <p>Recipe 提供起点，历史经验保留适用条件，在新模型上重新验证。设置 XSLIM_KNOWLEDGE_MODE=isolated 可关闭跨任务复用。进入团队或官方仓库前仍需评审。</p>
-            </details>
-          </div>
+          <details class="policy">
+            <summary>查看示意图对应的配置</summary>
+            <p>这份 v2 示例假设模型包含图中算子。保存为 <code>policy.json</code>，与 <code>model.onnx</code> 放在同一目录，可用 <code>xslim plan -c policy.json --json</code> 预览。实际使用前按源图修改匹配规则，静态转换还需补充校准数据。</p>
+            <div class="panel terminal">
+              <div class="bar"><span>policy.json</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>复制</span></button></div>
+              <pre tabindex="0" role="region" aria-label="policy.json"><code data-copy></code></pre>
+            </div>
+          </details>
         </div>
+        <p class="aside">同一个候选只选一种 INT8 路线，或全部使用浮点。示意图展示计划精度，实际执行情况需要核对导出图和目标机证据。</p>
       </div>
     </section>
 
-    <section class="wrap section" id="replay">
-      <div class="label">03 <i></i> 验收与复现</div>
-      <div class="heading">
-        <h2>验收通过后，脱离 Agent 复现</h2>
-        <a class="text-link" href="https://github.com/spacemit-com/xslim/blob/1271f9be91535a596593bfc7bdb0bd95e723569a/doc/agent_workflow_zh.md">完整工作流 <span aria-hidden="true">↗</span></a>
+    <section class="wrap section split" id="tuning">
+      <div>
+        <h2>精度下降时，先找出误差来源</h2>
+        <p>只用调优集做对照，每次改变一个条件。Agent 根据误差来源决定下一轮尝试，XSlim 运行实验、记录结果和预算消耗。</p>
+        <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/calibration_v2_zh.md">校准与误差归因<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
       </div>
-      <div class="pair">
-        <div>
-          <h3>检查验收依据</h3>
-          <p>以下命令假设工作区为 <code>run</code>。选定并冻结方案后再使用独立验证集。若仅在真实输入上与 FP32 做输出一致性比较，报告须注明“业务精度未验证”。</p>
-          <p>SpacemiT EP ORT Default 需要在目标机通过 <code>--ep-lib</code> 指定匹配的运行库。主机 CPU 结果仅用于诊断。只有 <code>delivered</code> 状态表示整体验收通过。</p>
-        </div>
-        <div class="panel terminal">
-          <div class="panel-top"><span>工作区 · run</span><button type="button" class="copy" aria-live="polite"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="7" y="7" width="10.5" height="11" rx="2"/><path d="M13 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h1"/></svg><span>复制</span></button></div>
-          <pre><code data-copy>xslim status --workspace run --json
+      <div class="accordion">
+        <details open>
+            <summary>上游误差还是算子自身误差？</summary>
+            <p>先把浮点参考输入和实际的上游输出分别送入同一浮点区域，两次输出的差异反映上游影响。再固定上游输入，对比浮点和量化区域，估计本地误差。恢复敏感组到 FP16 或 FP32 后，用整图复测收益。</p>
+          </details>
+        <details>
+            <summary>如何区分权重和激活的影响？</summary>
+            <p>固定输入，分别只量化权重、只量化激活，再与联合量化和浮点基线比较。权重敏感时比较支持的量化粒度。静态激活敏感时调整校准范围，动态激活敏感时尝试恢复浮点。用联合结果检查两类误差是否相互抵消。</p>
+          </details>
+        <details>
+            <summary>如何减少整图重跑？</summary>
+            <p>一次静态转换内复用边界输入，多个校准方法共享统计。先在张量级筛选，用 <code>search-local</code> 和已采集的输入比较算子或区块输出。候选入围后再做整图验证。工作区可复用相同条件下已经完成的转换。</p>
+          </details>
+        <details>
+            <summary>换一个模型，哪些经验可以复用？</summary>
+            <p>Recipe 按结构角色匹配，作为当前模型的调优起点。每条建议都要在当前环境重新验证，保留反例。共享贡献仍需评审。需要关闭跨任务经验复用时，在启动宿主前设置 <code>XSLIM_KNOWLEDGE_MODE=isolated</code>。</p>
+          </details>
+      </div>
+    </section>
+    <section class="tinted" id="replay">
+      <div class="wrap section">
+        <h2>从候选方案到可复现的模型</h2>
+        <p>Agent 通过本地命令行执行以下步骤。你可以查看它的进度，也可以接手执行。这里假设工作区名为 <code>run</code>。</p>
+        <div class="review" data-switch="phase">
+          <div class="tabs" role="group" aria-label="工作流阶段">
+            <button type="button" data-value="progress" aria-pressed="true">查看进度</button>
+            <button type="button" data-value="board" aria-pressed="false">板端测量</button>
+            <button type="button" data-value="seal" aria-pressed="false">冻结验收</button>
+            <button type="button" data-value="export" aria-pressed="false">导出</button>
+            <button type="button" data-value="rebuild" aria-pressed="false">独立复现</button>
+          </div>
+          <div class="phases">
+            <div class="phase" data-option="progress">
+              <div><h3>比较候选，核对预算</h3><p>查看 <code>result.current</code>、<code>candidates</code> 和 <code>used</code>。在相同条件下比较精度和时延。中断后可让 Agent 用 <code>xslim resume --workspace run --json</code> 恢复原工作区。</p></div>
+              <div class="panel terminal">
+                <div class="bar"><span><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#terminal"/></svg> XSlim CLI</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>复制</span></button></div>
+                <pre><code data-copy>xslim status --workspace run --json
 xslim compare --workspace run --json</code></pre>
-        </div>
-      </div>
-      <div class="pair">
-        <div>
-          <h3>保留完整交付文件</h3>
-          <p>在模型工程中，将已验收的方案导出到新目录 <code>delivery</code>。用原始模型、清单及其引用的冻结文件即可重建模型，无需 Agent 会话或知识库。请同时保留执行计划与报告。</p>
-        </div>
-        <div class="panel terminal">
-          <div class="panel-top"><span>导出与重建</span><button type="button" class="copy" aria-live="polite"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="7" y="7" width="10.5" height="11" rx="2"/><path d="M13 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h1"/></svg><span>复制</span></button></div>
-          <pre><code data-copy>xslim export --workspace run -o delivery --json
-xslim replay --manifest delivery/manifest.json &#92;
+              </div>
+            </div>
+            <div class="phase" data-option="board" hidden>
+              <div><h3>在目标机上测量</h3><p>使用 SpacemiT EP ORT Default 时，在目标机上把 <code>SPACEMIT_EP_LIB</code> 设为匹配的 EP 库路径。命令在本机执行。主机 CPU 结果仅用于诊断，板端测量需检查 <code>device_verified</code>。</p></div>
+              <div class="panel terminal">
+                <div class="bar"><span><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#terminal"/></svg> XSlim CLI</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>复制</span></button></div>
+                <pre><code data-copy>xslim evaluate --workspace run \
+  --ep-lib "$SPACEMIT_EP_LIB" --json
+xslim benchmark --workspace run \
+  --ep-lib "$SPACEMIT_EP_LIB" --json</code></pre>
+              </div>
+            </div>
+            <div class="phase" data-option="seal" hidden>
+              <div><h3>确认选型后再冻结</h3><p>为定型预留一次完整转换和一次板端试验。定型会冻结当前候选，独立重建并核对摘要，再跑留出集和目标机实测。冻结后本轮不能改选。确认返回 <code>delivered</code> 后再导出。</p></div>
+              <div class="panel terminal">
+                <div class="bar"><span><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#terminal"/></svg> XSlim CLI</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>复制</span></button></div>
+                <pre><code data-copy>xslim finalize --workspace run \
+  --ep-lib "$SPACEMIT_EP_LIB" --json</code></pre>
+              </div>
+            </div>
+            <div class="phase" data-option="export" hidden>
+              <div><h3>保留完整交付目录</h3><p>导出到尚不存在的新目录。除了 ONNX 模型，还要核对 <code>report.md</code> 和 <code>verify.json</code>。另行保留原模型、外部权重、目标文件和评测数据。</p></div>
+              <div class="panel terminal">
+                <div class="bar"><span><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#terminal"/></svg> XSlim CLI</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>复制</span></button></div>
+                <pre><code data-copy>xslim export --workspace run -o delivery --json</code></pre>
+              </div>
+            </div>
+            <div class="phase" data-option="rebuild" hidden>
+              <div><h3>脱离 Agent 重建模型</h3><p>使用原始 ONNX，保留 <code>manifest.json</code> 引用的所有文件。选择新的输出路径。复现时会离线核对模型摘要。若要重新验收，需用 <code>verify</code> 提供相同的目标、数据和设备环境。</p></div>
+              <div class="panel terminal">
+                <div class="bar"><span><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#terminal"/></svg> XSlim CLI</span><button type="button" class="copy" aria-live="polite"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#copy"/></svg><span>复制</span></button></div>
+                <pre><code data-copy>xslim replay --manifest delivery/manifest.json \
   -i model.onnx -o rebuilt.onnx --json</code></pre>
+              </div>
+            </div>
+          </div>
         </div>
+        <dl class="states">
+          <div><dt><code>delivered</code></dt><dd>约定的检查已通过。查看报告，确认验收范围。</dd></div>
+          <div><dt><code>pending</code></dt><dd>证据不足。检查输入、设备和运行库是否齐全。</dd></div>
+          <div><dt><code>infeasible</code></dt><dd>精度或性能未达标。保留失败记录和实测结果。</dd></div>
+          <div><dt><code>failed</code></dt><dd>执行失败。检查错误原因和剩余预算后再决定下一步。</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="wrap section split" id="faq">
+      <div>
+        <h2>常见问题</h2>
+        <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/agent_workflow_zh.md">完整工作流与故障排查<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+      </div>
+      <div class="accordion">
+        <details>
+            <summary>为什么宿主找不到技能？</summary>
+            <p>打开安装技能时指定的模型工程根目录，核对上方给出的技能路径、当前配置和项目信任设置。在同一会话运行 <code>xslim capabilities --json</code>。必要时按插件指南加载原生插件。</p>
+          </details>
+        <details>
+            <summary>没有标签或板卡，可以先做什么？</summary>
+            <p>可以先检查结构并在主机上比较候选。用真实输入对照 FP32 可以验收数值一致性。缺少业务评测时，报告须写明“业务精度未验证”。业务指标若是硬约束，仍需补齐证据。缺少板端测量时，设备性能待验证。</p>
+          </details>
+        <details>
+            <summary>目标文件和精度配置有什么区别？</summary>
+            <p><code>goal.json</code> 用版本 1 的目标格式，约定整个工作区的验收条件、可选路线和预算。版本 2 的精度策略只描述一个候选。Agent 可以在保持目标不变的前提下调整策略。</p>
+          </details>
+        <details>
+            <summary>选择了 INT8，为什么结果仍是浮点？</summary>
+            <p>检查计划中是否出现 <code>coverage.status = no_int8_target</code>。默认策略不适用时会按顺序回退，显式指定但不支持的规则则会报错。核对算子、常量权重和匹配条件。</p>
+          </details>
+        <details>
+            <summary>只保存 config.resolved.json 能复现吗？</summary>
+            <p>它只记录决策摘要。复现还需要原模型与外部权重、清单、<code>frozen.pb</code>、计划和报告。建议完整保留交付目录。</p>
+          </details>
+      </div>
+    </section>
+    <section class="wrap section" id="resources">
+      <h2>文档与参考</h2>
+      <div class="library">
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/plugins/README_zh.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>插件安装<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/agent_workflow_zh.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>Agent 完整工作流<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/configuration_zh.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>精度配置协议<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/static_region_zh.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>静态子图<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/calibration_v2_zh.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>校准与误差归因<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/evaluator_v2_zh.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>评测与目标设备<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/knowledge_zh.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>Recipe 与经验库<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
+        <a href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/samples/README_zh.md"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#book"/></svg>数据准备与目标样例<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
       </div>
     </section>
   </main>
   <footer>
     <div class="wrap">
-      <a class="brand" href="#top"><img width="34" height="34" src="mark.svg" alt="">XSlim</a>
-      <a class="text-link" href="https://github.com/spacemit-com/xslim/blob/1271f9be91535a596593bfc7bdb0bd95e723569a/doc/configuration_zh.md">配置参考 <span aria-hidden="true">↗</span></a>
-      <a class="text-link" href="https://github.com/spacemit-com/xslim/blob/1271f9be91535a596593bfc7bdb0bd95e723569a/doc/calibration_v2_zh.md">校准与归因 <span aria-hidden="true">↗</span></a>
-      <a class="text-link" href="https://github.com/spacemit-com/xslim/blob/1271f9be91535a596593bfc7bdb0bd95e723569a/doc/knowledge_zh.md">配方与经验库 <span aria-hidden="true">↗</span></a>
+      <a class="brand" href="#top"><img src="mark.svg" width="34" height="34" alt="">XSlim</a>
+      <span>SpacemiT</span>
+      <a class="link" href="https://github.com/spacemit-com/xslim/blob/499f4612d2c044f1f006457cfbfb0033eb167df3/doc/README_zh.md">文档索引<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#external"/></svg></a>
       <a href="https://github.com/spacemit-com/xslim/blob/main/LICENSE">Apache 2.0</a>
+      <a class="up" href="#top" aria-label="回到顶部"><svg class="icon" aria-hidden="true" width="18" height="18"><use href="#arrow"/></svg></a>
     </div>
   </footer>
 </body>

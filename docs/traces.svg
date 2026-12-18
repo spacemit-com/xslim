@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2040 286" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="fade">
+      <stop stop-color="#568afb" stop-opacity="0"/><stop offset=".58" stop-color="#568afb" stop-opacity=".52"/>
+      <stop offset="1" stop-color="#558aff"/>
+    </linearGradient>
+    <g id="contacts" stroke="url(#fade)" stroke-width="1.35">
+      <path d="M0 92h330l50 48h220M83 215h238l59-59h220M94 6h267l114 114h125M40 42h291l83 83h67"/>
+      <path d="M98 265h257l87-87h158M76 282h318l-9-9 74-74h146M12 69h381l-44-44H190"/>
+      <path d="M0 106h287l66 66h247M12 227h351l36-36h160"/>
+      <g fill="#acc9ff" stroke="none">
+        <circle cx="393" cy="69" r="3"/><circle cx="331" cy="42" r="2.5"/>
+        <circle cx="424" cy="219" r="3"/><circle cx="399" cy="191" r="3"/>
+      </g>
+    </g>
+    <g id="bus">
+      <g stroke="#95b8ff" stroke-width="1.1">
+        <path d="M65 109h55l63-63h46l80 80h45M52 98h60l66-66h69l46 46"/>
+        <path d="M47 178h80l64 64h44l70-70h41M34 191h73l67 67h39"/>
+        <path d="M78 153h66l47 47h35l46-46h65M27 126h102l50-50h24"/>
+        <path d="M56 144h81l53-53h32l49 49h75M265 73l23 23h36"/>
+      </g>
+      <g stroke="#5989fa" stroke-width="1.55">
+        <path d="M58 134h71l69-69h28l65 65h85M70 165h64l52 52h46l57-57h84"/>
+        <path d="M63 146h302M103 152h64l29 29h28l28-28h73M201 111h25l18 18h64"/>
+      </g>
+      <g fill="white" stroke="#5a86fb" stroke-width="1.5">
+        <circle cx="293" cy="78" r="3.2"/><circle cx="213" cy="258" r="3.2"/>
+        <circle cx="203" cy="76" r="3.2"/><circle cx="228" cy="217" r="3.2"/>
+      </g>
+      <g fill="#2866ff">
+        <circle cx="201" cy="111" r="3"/><circle cx="144" cy="153" r="3"/>
+        <circle cx="245" cy="84" r="3"/><circle cx="204" cy="181" r="3"/>
+        <path d="m201 141 8 5-8 5z"/>
+      </g>
+    </g>
+  </defs>
+  <use href="#contacts"/><use href="#contacts" transform="translate(2040) scale(-1 1)"/>
+  <use href="#bus" x="620"/><use href="#bus" x="1020"/>
+</svg>

@@ -63,7 +63,7 @@ python -m build
 
 ## Agent mode
 
-Open [the interactive XSlim and Agent Mode guide](docs/index.html) in a browser from a local checkout. Choose a host, copy a goal template and explore how the agent selects precision.
+Open [the interactive XSlim and Agent Mode guide](docs/index.html) in a browser from a local checkout. Compose a request for your model, switch between static INT8, dynamic INT8 and floating-point policies, and inspect the configuration for each plan. The [workflow guide](doc/agent_workflow.md) covers project setup, required inputs, acceptance, replay and troubleshooting.
 
 In the 2.2.0 development build, you can give **dsh, Codex or Claude Code** accuracy and performance targets, a device and a time budget. The agent uses the shared `xslim-tune` skill to choose candidates and adjust sensitive layers based on measurements. The XSlim CLI converts and evaluates models and saves the files needed for replay.
 
