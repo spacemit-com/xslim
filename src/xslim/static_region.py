@@ -1,0 +1,387 @@
+# Copyright (c) 2026 SpacemiT. All rights reserved.
+"""Collect FP32 reference boundaries, quantize and splice only selected ONNX regions."""
+
+from copy import deepcopy
+from graphlib import TopologicalSorter
+from pathlib import Path
+from tempfile import TemporaryFile
+
+import numpy as np
+import onnx
+from onnx import TensorProto, helper, numpy_helper
+
+_DENSE = frozenset({"Conv", "Gemm", "MatMul", "ConvTranspose"})
+STATIC_OPS = _DENSE | {"Add", "Mul", "Sub", "Relu"}
+
+
+def validate_static_profile(node, profile):
+    """Check backend constraints before loading PPQ or any calibration input."""
+    if node.domain not in ("", "ai.onnx") or profile.get("mode", "int8") != "int8":
+        raise ValueError(f"UNSUPPORTED_REGION: expected a static ONNX op at {node.name}")
+    dense = node.op_type in _DENSE
+    if node.op_type not in STATIC_OPS:
+        raise ValueError(f"UNSUPPORTED_REGION: static INT8 for {node.op_type} at {node.name}")
+    weight = profile.get("weight", {})
+    if weight and (not dense or weight.get("dtype", "int8") != "int8" or not weight.get("symmetric", True)):
+        raise ValueError(f"UNSUPPORTED_REGION: weight requires a symmetric int8 constant at {node.name}")
+    if node.op_type == "ConvTranspose":
+        attrs = {a.name: helper.get_attribute_value(a) for a in node.attribute}
+        if weight.get("granularity") == "per_channel" and attrs.get("group", 1) != 1:
+            raise ValueError(f"UNSUPPORTED_REGION: per-channel grouped ConvTranspose at {node.name}")
+        if ("output_shape" in attrs or attrs.get("auto_pad", b"NOTSET") != b"NOTSET" or
+                len(set(attrs.get("pads", []))) > 1):
+            raise ValueError(f"UNSUPPORTED_REGION: ConvTranspose requires uniform explicit padding at {node.name}")
+    bias = profile.get("bias", {}).get("dtype")
+    if bias and (not dense or node.op_type == "MatMul" or
+                 (bias == "int32" and (len(node.input) < 3 or not node.input[2]))):
+        raise ValueError(f"UNSUPPORTED_REGION: no compatible Bias at {node.name}")
+    activation = profile.get("activation", {})
+    if activation.get("selection", "tensor") != "tensor":
+        raise ValueError(f"UNSUPPORTED_REGION: {node.name} requires separate tuning data. "
+                         "Run search-local first and specify the selected calibration method.")
+    if activation.get("symmetric") and activation.get("dtype") == "uint8":
+        raise ValueError(f"UNSUPPORTED_REGION: symmetric uint8 activation at {node.name}")
+
+
+def _source_batches(model, settings, input_configs):
+    from .calibration_helper import CalibrationCollect
+
+    calibration = settings.calibration_parameters
+    parameters = calibration.input_parameters
+    graph = model.graph
+    constants = {x.name for x in graph.initializer}
+    inputs = [x for x in graph.input if x.name not in constants]
+    if len(inputs) != len(parameters):
+        raise ValueError("Each model input requires one calibration input_parameters entry")
+    by_name = {v.name: v.type.tensor_type for v in inputs}
+    sources = {}
+    for param, source, request in zip(parameters, inputs, input_configs):
+        name = param.input_name = param.input_name or source.name
+        if name not in by_name or name in sources:
+            raise ValueError(f"Unknown or duplicate calibration input {name}")
+        if not param.data_list_path:
+            raise ValueError(f"Missing real calibration data_list_path for input {name}")
+        listing = Path(param.data_list_path)
+        sources[name] = [str(listing.parent / line.strip()) for line in listing.read_text().splitlines() if line.strip()]
+        dtype = by_name[name]
+        param.dtype = helper.tensor_dtype_to_np_dtype(dtype.elem_type).name
+        if request.get("dtype", param.dtype) != param.dtype:
+            raise ValueError(f"Calibration dtype mismatch for {name}, expected {param.dtype}")
+        if not param.input_shape:
+            param.input_shape = [d.dim_value if d.HasField("dim_value") else None for d in dtype.shape.dim]
+    lengths = {len(rows) for rows in sources.values()}
+    if len(lengths) != 1 or 0 in lengths:
+        raise ValueError("Calibration lists must have the same nonzero sample count")
+    batch_size = calibration.calibration_batch_size
+    count = min(lengths.pop(), calibration.calibration_step * batch_size)
+    if count % batch_size:
+        raise ValueError("Incomplete final calibration batch")
+    preprocess = CalibrationCollect(parameters, calibration_device="cpu")
+    for offset in range(0, count, batch_size):
+        items = {name: rows[offset:offset + batch_size] for name, rows in sources.items()}
+        files = {p.input_name: items[p.input_name] for p in parameters if p.preprocess_file or p.file_type != "npy"}
+        batch = preprocess(files)
+        result = {}
+        for param in parameters:
+            name = param.input_name
+            dims = by_name[name].shape.dim
+            if name in batch:
+                arr = batch[name].detach().cpu().numpy()
+                if param.file_type == "raw" and not param.preprocess_file:
+                    if None in param.input_shape[1:]:
+                        raise ValueError(f"Specify a concrete input_shape for raw calibration input {name}")
+                    arr = arr.reshape([batch_size, *param.input_shape[1:]])
+            else:
+                values = [np.load(path, allow_pickle=False) for path in items[name]]
+                if any(x.dtype.name != param.dtype for x in values):
+                    raise ValueError(f"Expected {param.dtype} NPY data for {name}")
+                if values[0].ndim == len(dims) - 1:
+                    arr = np.stack(values)
+                else:
+                    arr = values[0] if len(values) == 1 else np.concatenate(values, axis=0)
+            if len(dims) != arr.ndim or any(d.HasField("dim_value") and d.dim_value != s
+                                            for d, s in zip(dims, arr.shape)):
+                raise ValueError(f"Calibration shape mismatch for {name}: {arr.shape}")
+            if not arr.size or not np.isfinite(arr).all():
+                raise ValueError(f"Empty or nonfinite calibration input {name}")
+            result[name] = arr
+        yield result
+
+
+def _boundary_batches(model, feeds, requests):
+    """Run the union of the requested FP32 prefixes once and replay one region at a time."""
+    inputs = [v.name for v in model.graph.input]
+    required = dict.fromkeys(name for names in requests for name in names)
+    targets = [name for name in required if name not in inputs]
+    if targets:
+        from .calibration_v2.replay import session
+        reference = session(onnx.utils.Extractor(model).extract_model(inputs, targets))
+    # Multi-region calibration would otherwise retain all activations from all batches simultaneously.
+    with TemporaryFile() as store:
+        batches = []
+        for feed in feeds:
+            if targets:
+                feed.update(zip(targets, reference.run(targets, feed)))
+                if not all(feed[t].size and np.isfinite(feed[t]).all() for t in targets):
+                    raise ValueError("Empty or nonfinite region input")
+            if len(requests) == 1:
+                batches.append({name: feed[name] for name in required})
+            else:
+                offsets = {}
+                for name in required:
+                    offsets[name] = store.tell()
+                    np.save(store, feed[name], allow_pickle=False)
+                batches.append(offsets)
+        if targets:
+            del reference
+        if len(requests) == 1:
+            yield batches
+            return
+
+        def load(offset):
+            store.seek(offset)
+            return np.load(store, allow_pickle=False)
+
+        for names in requests:
+            yield [{name: load(row[name]) for name in names} for row in batches]
+
+
+def _ports(model, indices, params, infos, users):
+    nodes = [model.graph.node[i] for i in indices]
+    members = set(indices)
+    used = dict.fromkeys(v for n in nodes for v in n.input if v)
+    produced = [v for n in nodes for v in n.output if v]
+    outside = used.keys() - set(produced)
+    inputs = [v for v in used if v in outside and v not in params]
+    outputs = [v for v in produced if users[v] - members]
+    weights = [params[v] for v in used if v in params]
+    if not inputs or not outputs:
+        raise ValueError(f"Static region {indices} needs observable inputs and outputs")
+    for name in inputs + outputs:
+        if name not in infos or infos[name].type.tensor_type.elem_type != TensorProto.FLOAT:
+            raise ValueError(f"Expected FP32 boundary with known type: {name}")
+    return inputs, outputs, weights
+
+
+def _fragment(model, indices, infos, inputs, outputs, weights):
+    graph = helper.make_graph([model.graph.node[i] for i in indices], "static",
+                              [infos[v] for v in inputs], [infos[v] for v in outputs], weights)
+    # Drop empty optional Bias slots in the PPQ view. PPQ would try reading a tensor named "".
+    for node in graph.node:
+        if len(node.input) == 3 and not node.input[2]:
+            del node.input[-1]
+    return helper.make_model(graph, ir_version=model.ir_version, opset_imports=model.opset_import)
+
+
+def _domains(fragment, profiles):
+    by_name = {p.name: p for p in fragment.graph.initializer}
+    producers = {v: n for n in fragment.graph.node for v in n.output}
+    domains = []
+    for node in fragment.graph.node:
+        if node.op_type not in ("QuantizeLinear", "DequantizeLinear"):
+            if node.op_type in _DENSE:
+                dq = producers.get(node.input[1])
+                if dq is None or dq.op_type != "DequantizeLinear" or dq.input[0] not in by_name:
+                    raise ValueError(f"Missing static weight at {node.name}")
+                if profiles[node.name].get("bias", {}).get("dtype") == "int32":
+                    bias = producers.get(node.input[2])
+                    if bias is None or by_name[bias.input[0]].data_type != TensorProto.INT32:
+                        raise ValueError(f"PPQ did not honor the INT32 bias at {node.name}")
+            continue
+        data, s, z = node.input
+        scale = numpy_helper.to_array(by_name[s])
+        zero = numpy_helper.to_array(by_name[z])
+        if (not scale.size or scale.ndim > 1 or scale.shape != zero.shape or
+                not np.isfinite(scale).all() or np.any(scale <= 0) or zero.dtype not in (np.int8, np.uint8, np.int32)):
+            raise ValueError(f"Invalid quantization parameters at {node.name}")
+        if node.op_type == "DequantizeLinear" and data not in by_name:
+            q = producers[data]
+            if (q.op_type != "QuantizeLinear" or
+                    not np.array_equal(numpy_helper.to_array(by_name[q.input[1]]), scale) or
+                    by_name[q.input[2]].data_type != by_name[z].data_type or
+                    not np.array_equal(numpy_helper.to_array(by_name[q.input[2]]), zero)):
+                raise ValueError(f"Inconsistent activation Q/DQ at {node.name}")
+            continue
+        axis = next((a.i for a in node.attribute if a.name == "axis"), None)
+        if data in by_name:
+            weight = by_name[data]
+            if weight.data_type != by_name[z].data_type:
+                raise ValueError(f"Invalid weight zero point at {node.name}")
+            if axis is not None and (not 0 <= axis < len(weight.dims) or weight.dims[axis] != scale.size):
+                raise ValueError(f"Invalid weight scale axis at {node.name}")
+        domains.append({"node": node.name, "tensor": data, "dtype": str(zero.dtype), "axis": axis,
+                        "scale": scale.tolist(), "zero_point": zero.tolist()})
+    if not any(n.op_type == "QuantizeLinear" for n in fragment.graph.node):
+        raise ValueError("PPQ exported no activation quantization for the selected static region")
+    return domains
+
+
+def _splice(fragment, original, indices, prefix):
+    # Every region-local producer is either a source node or a Q/DQ introduced by the exporter.
+    # Attach its Q/DQ dependencies at the original node position, even for interleaved branches.
+    graph = fragment.graph
+    names = {original.node[i].name for i in indices}
+    constants = {p.name for p in graph.initializer}
+
+    def renamed(name):
+        if not name:
+            return ""
+        # PPQ-generated tensors never begin with the local source prefix "/".
+        return name[1:] if name.startswith("/") and name not in constants else prefix + name
+
+    for param in graph.initializer:
+        param.name = renamed(param.name)
+    for node in graph.node:
+        node.name = node.name[1:] if node.name.startswith("/") else prefix + node.name
+        node.input[:] = [renamed(v) for v in node.input]
+        node.output[:] = [renamed(v) for v in node.output]
+    producers = {v: n for n in graph.node for v in n.output}
+    emitted = set()
+    patches = {}
+
+    def emit(name, group):
+        node = producers.get(name)
+        if node is None or node.name in emitted:
+            return
+        for v in node.input:
+            emit(v, group)
+        group.append(node)
+        emitted.add(node.name)
+
+    for index in indices:
+        group = patches[index] = []
+        source = original.node[index]
+        for name in source.output:
+            emit(name, group)
+        if [n.name for n in group if n.name in names] != [source.name]:
+            raise ValueError(f"PPQ changed the identity of static node {source.name}")
+    return patches
+
+
+def _reuse_boundaries(graph, reports, prefix):
+    """Share equivalent activation pairs without changing a public or source-graph port."""
+    domains = {d["node"]: d for report in reports for d in report["domains"]}
+    pending, shared, remap = {}, {}, {}
+    removed = set()
+    for node in graph.node:
+        if remap:
+            node.input[:] = [remap.get(name, name) for name in node.input]
+        if node.op_type == "QuantizeLinear" and node.name in domains:
+            d = domains[node.name]
+            if d["axis"] is None and not isinstance(d["scale"], list):
+                key = (d["dtype"], d["scale"], d["zero_point"])
+                pending[node.output[0]] = (node, key)
+        elif node.op_type == "DequantizeLinear" and node.input[0] in pending:
+            q, key = pending[node.input[0]]
+            x, y = q.input[0], node.output[0]
+            if (x, key) in shared and y.startswith(prefix):
+                remap[y] = shared[x, key]
+                domains[q.name]["reused_tensor"] = remap[y]
+                removed.update((q.name, node.name))
+            else:
+                shared[x, key] = shared[y, key] = y
+    if removed:
+        kept = [n for n in graph.node if n.name not in removed]
+        del graph.node[:]
+        graph.node.extend(kept)
+
+
+def convert_static_regions(model, regions, profiles, config, report=None):
+    """Return a new model with static QDQ fragments in the original source order."""
+    if not regions:
+        return deepcopy(model)
+    for region in regions:
+        for i in region:
+            validate_static_profile(model.graph.node[i], profiles.get(i, {}))
+    if not config.get("calibration_parameters", {}).get("input_parameters"):
+        raise ValueError("MISSING_INPUTS: real calibration data required for static INT8")
+
+    from .static_ppq import quantize_region
+    from .xslim_setting import XSlimSettingFactory
+
+    settings = XSlimSettingFactory.from_json({
+        "calibration_parameters": config.get("calibration_parameters", {}),
+        "quantization_parameters": config.get("quantization_parameters", {}),
+    })
+    reference = onnx.shape_inference.infer_shapes(model)
+    inferred = reference.graph
+    infos = {v.name: v for v in (*inferred.input, *inferred.value_info, *inferred.output)}
+    graph = model.graph
+    params = {p.name: p for p in graph.initializer}
+    users = {v: set() for n in graph.node for v in n.output}
+    for idx, node in enumerate(graph.node):
+        for v in node.input:
+            if v in users:
+                users[v].add(idx)
+    for v in graph.output:
+        users.setdefault(v.name, set()).add(-1)
+    ports = [_ports(model, indices, params, infos, users) for indices in regions]
+    feeds = _source_batches(model, settings, config["calibration_parameters"]["input_parameters"])
+    inputs_by_region = _boundary_batches(reference, feeds, [req[0] for req in ports])
+    patches, weights, reports = {}, [], []
+    prefix = "__xslim_static_"
+    used_names = set(users) | set(params) | {v.name for v in graph.input} | {n.name for n in graph.node}
+    while any(name.startswith(prefix) for name in used_names):
+        prefix = "_" + prefix
+    for number, batches in enumerate(inputs_by_region):
+        indices = regions[number]
+        inputs, outputs, constants = ports[number]
+        fragment = _fragment(model, indices, infos, inputs, outputs, constants)
+        # Insulate arbitrary source names from the PPQ_Operation_/PPQ_Variable_ allocator.
+        onnx.compose.add_prefix(fragment, "/", inplace=True)
+        rules = {graph.node[i].name: profiles.get(i, {}) for i in indices}
+        quantized, choices = quantize_region(
+            fragment, {"/" + name: rule for name, rule in rules.items()},
+            [{"/" + name: arr for name, arr in batch.items()} for batch in batches], settings)
+        if (["/" + name for name in inputs] != [v.name for v in quantized.graph.input] or
+                ["/" + name for name in outputs] != [v.name for v in quantized.graph.output]):
+            raise ValueError(f"Static region {number} changed its boundary")
+        patches.update(_splice(quantized, graph, indices, f"{prefix}{number}_"))
+        domains = _domains(quantized, rules)
+        for choice in choices:
+            choice["node"] = choice["node"].removeprefix("/")
+            choice["tensor"] = choice["tensor"].removeprefix("/")
+        weights.extend(quantized.graph.initializer)
+        reports.append({"indices": indices, "inputs": inputs, "outputs": outputs,
+                        "calibration_batches": len(batches), "domains": domains, "selections": choices})
+    result = deepcopy(model)
+    del result.graph.node[:]
+    for idx, node in enumerate(graph.node):
+        result.graph.node.extend(patches.get(idx, [node]))
+    _reuse_boundaries(result.graph, reports, prefix)
+    keep = {v for n in result.graph.node for v in n.input} | {v.name for v in [*graph.input, *graph.output]}
+    del result.graph.initializer[:]
+    replaced = {param.name for _, _, initializers in ports for param in initializers}
+    result.graph.initializer.extend(p for p in graph.initializer if p.name not in replaced or p.name in keep)
+    result.graph.initializer.extend(sorted((w for w in weights if w.name in keep), key=lambda w: w.name))
+    if report is not None:
+        report["regions"] = reports
+    return result
+
+
+def progressive_regions(model, groups, profiles, config, report):
+    """Calibrate against actual converted predecessors, including float islands and side branches."""
+    mapping = {name: group for group, members in enumerate(groups) for name in members}
+    # Contracted groups are a DAG. The first source node of a multi-input group
+    # may precede another region that produces one of its later inputs.
+    order, producers = TopologicalSorter(), {}
+    for n in model.graph.node:
+        current = mapping.get(n.name, n.name)
+        order.add(current, *(producers[x] for x in n.input if x in producers and producers[x] != current))
+        for y in n.output:
+            if y:
+                producers[y] = current
+
+    for group in order.static_order():
+        if type(group) is not int:
+            continue
+        names = groups[group]
+        indices = {n.name: i for i, n in enumerate(model.graph.node)}
+        current = [indices[name] for name in names]
+        selected = {indices[name]: profiles[name] for name in names}
+        local = {}
+        model = convert_static_regions(model, [current], selected, config, report=local)
+        region, = local["regions"]
+        region["indices"] = list(names.values())
+        report["regions"].append(region)
+    return model

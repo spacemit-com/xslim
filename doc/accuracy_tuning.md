@@ -477,3 +477,7 @@ The following configuration combines multiple methods for a CNN model with high 
 
 - [Configuration Reference](configuration.md) — Complete description of all JSON configuration fields
 - [Examples](examples.md) — Step-by-step examples for common quantization scenarios
+
+## V2 experiments
+
+Prefer labeled task metrics. When comparing real, unlabeled inputs with FP32, disclose that task accuracy remains unverified. Distinguish upstream changes from local errors, then isolate weight, activation and output effects for sensitive groups. Use [Tensor, Operator and Block comparisons](calibration_v2.md) to screen candidates. Measure recovery against a common parent and reserve validation data for final acceptance. See [evaluation](evaluator_v2.md) and [local knowledge](knowledge.md).

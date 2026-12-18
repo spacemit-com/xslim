@@ -9,7 +9,15 @@ Landing points for changing quantization behavior. Public contracts and their
 compatibility rules are owned by `AGENTS.md` Rule 15; this skill maps where each
 behavior is implemented.
 
-## 1. Pipeline map
+## Versioned dispatch
+
+Start at `src/xslim/__init__.py`. Inspect `policy.py` and `precision.py` for v2,
+`mixed.py` for export and `static_region.py` for static-only PPQ extraction.
+Never combine static and dynamic INT8 in one plan. Test the selected path and
+a non-matching control. Check locks and all public ports after graph rewrites.
+Use `.agents/shared/evidence.md` for comparisons.
+
+## 1. Legacy pipeline map
 
 `xslim.quantize_onnx_model(...)` in `src/xslim/xslim_pipeline.py`:
 

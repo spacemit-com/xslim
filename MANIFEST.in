@@ -5,3 +5,4 @@ include VERSION_NUMBER
 include requirements.txt
 graft doc
 graft samples
+graft plugins

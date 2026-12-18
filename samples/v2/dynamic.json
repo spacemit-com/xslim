@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "model_parameters": {
+    "onnx_model": "model.onnx",
+    "working_dir": "run",
+    "output_prefix": "candidate"
+  },
+  "precision_policy": {
+    "int8_mode": "dynamic",
+    "default": "fp16",
+    "fallback": [
+      "fp32"
+    ],
+    "rules": [
+      {
+        "id": "ffn",
+        "match": {
+          "op_type": "MatMul",
+          "name_glob": "encoder/*/ffn/*",
+          "constant_inputs": [
+            1
+          ]
+        },
+        "use": "int8",
+        "allowed": [
+          "int8",
+          "fp16",
+          "fp32"
+        ]
+      },
+      {
+        "id": "sensitive",
+        "match": {
+          "op_types": [
+            "Softmax",
+            "LayerNormalization"
+          ]
+        },
+        "use": "fp32",
+        "locked": true
+      }
+    ]
+  }
+}

@@ -150,3 +150,13 @@ xslim -i input.onnx -o output.onnx --fp16 --ignore_op_names /model/head/MatMul
 ## 许可证
 
 本项目采用 [Apache License 2.0](LICENSE) 许可证。
+
+## 2.2.0 开发版
+
+安装当前源码后执行 `xslim capabilities --json`。新的 Python 入口 `xslim.inspect_model(source)`、`xslim.plan_model(source, config)` 支持结构识别与精度预览，`xslim.quantize_onnx_model` 接受 v2 策略。保留旧入口及原有命令。每个候选选择静态 INT8、动态 INT8 或纯浮点，按组保留 FP16、FP32。精度与设备验收分别记录。
+
+- [从配置到工作区复现](doc/agent_workflow_zh.md)
+- [dsh、Codex 与 Claude Code 的项目安装](plugins/README_zh.md)
+- [结构配方与离线知识库](doc/knowledge_zh.md)
+
+使用 [COCO 检测目标](samples/v2/goal-coco.json) 时以 `python -m pip install ".[coco]"` 安装评测依赖。见[样本准备](samples/README_zh.md)和[部分卷积静态量化](doc/knowledge_zh.md)。

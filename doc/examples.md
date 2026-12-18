@@ -374,3 +374,15 @@ python -m xslim -i input.onnx -o output.onnx --fp16 --ignore_op_names /model/hea
 - **YOLO models**: Start with `precision_level: 1` and `finetune_level: 2`. If the output model contains `spacemit_functions.YoloDecode`, automatic decode fusion succeeded; otherwise consider `truncate_var_names` as a fallback.
 - **Inspecting tensor names**: Use [Netron](https://netron.app) to visualize the ONNX graph and find tensor names for `custom_setting`, `truncate_var_names`, or fused YOLO decode validation.
 - **Operator coverage**: XSlim 2.1.0 improves support for opset-24 `Pad`, scalar reduce inputs, axes-input reduce operators, comparison/logical operators, and common activation/unary operators used by modern ONNX exports.
+
+## V2 conversion and experiments
+
+Place [float.json](../samples/v2/float.json) next to your model.onnx, check the plan and convert. The [workspace guide](agent_workflow.md) covers experiments, acceptance and replay without an agent.
+
+```bash
+xslim inspect -i model.onnx --json
+xslim plan -c float.json --json
+xslim quantize -c float.json -o converted.onnx --json
+```
+
+Use the [COCO goal](../samples/v2/goal-coco.json) with the [split helper](../samples/v2/prepare_coco.py) and the [detection contract](evaluator_v2.md).

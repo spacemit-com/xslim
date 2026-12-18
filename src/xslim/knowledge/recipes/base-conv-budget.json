@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "base/conv-budget",
+  "kind": "base",
+  "version": "0.1.0",
+  "status": "draft",
+  "metadata": {
+    "title": "Static INT8 for a prefix of Conv weights ranked by size",
+    "tags": ["static", "conv", "mixed-precision"]
+  },
+  "match": {},
+  "requirements": {"int8_modes": ["static"], "capabilities": ["fp16"]},
+  "policy": {"default": "fp16", "fallback": ["fp32"], "conv_weight_fraction": 0.35},
+  "tuning": {"experiments": []},
+  "evidence": {"experiences": ["conv-weight-budget"], "evaluations": []}
+}

@@ -25,6 +25,8 @@ ROLES_DIR = AGENTS_DIR / "agents"
 SKILLS_DIR = AGENTS_DIR / "skills"
 RUN_DOC = AGENTS_DIR / "shared" / "run.md"
 DELEGATION_DOC = AGENTS_DIR / "shared" / "delegation.md"
+EVIDENCE_DOC = AGENTS_DIR / "shared" / "evidence.md"
+RISK_DOC = AGENTS_DIR / "shared" / "risk.md"
 
 PREFIXES = ("pass", "quant", "acc", "review", "maint")
 ARTIFACTS = ("scout.md", "design.md", "impl.md", "eval.md", "review.md", "handoff.md")
@@ -62,7 +64,7 @@ def frontmatter(path: Path) -> dict[str, str]:
 
 
 def check_required_files() -> None:
-    for path in (AGENTS, CLAUDE, RUN_DOC, DELEGATION_DOC):
+    for path in (AGENTS, CLAUDE, RUN_DOC, DELEGATION_DOC, EVIDENCE_DOC, RISK_DOC):
         if not path.is_file():
             fail(f"missing required harness file: {rel(path)}")
     if CLAUDE.is_file() and "@AGENTS.md" not in read(CLAUDE):
@@ -75,7 +77,9 @@ def check_prompts(agents_text: str, run_text: str) -> list[str]:
         text = read(path)
         prompt_texts.append(text)
         name = rel(path)
-        for required in (".agents/shared/delegation.md", ".agents/shared/run.md"):
+        if name not in agents_text:
+            fail(f"{name}: no routing entry in AGENTS.md")
+        for required in (".agents/shared/delegation.md", ".agents/shared/run.md", ".agents/shared/evidence.md"):
             if required not in text:
                 fail(f"{name}: does not reference {required}")
         match = re.search(r"\.agents/workspace/([a-z]+)-<slug>-<yyyymmdd>/", text)
@@ -134,7 +138,11 @@ def check_skills(agents_text: str) -> None:
 
 
 def check_references() -> None:
-    candidates = [AGENTS, CLAUDE, *sorted(AGENTS_DIR.rglob("*.md"))]
+    # Scratch runs may include complete worktrees. Their links belong to other runs.
+    candidates = [AGENTS, CLAUDE]
+    for root in sorted(AGENTS_DIR.iterdir()):
+        if root.name not in {"workspace", "history"}:
+            candidates.extend(sorted(root.rglob("*.md")) if root.is_dir() else [root])
     if CONTRIBUTING.is_file():
         candidates.append(CONTRIBUTING)
     pattern = re.compile(r"\.agents/[A-Za-z0-9_./-]+")

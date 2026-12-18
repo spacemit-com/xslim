@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "id": "base/none",
+  "kind": "base",
+  "version": "0.1.0",
+  "status": "draft",
+  "metadata": {
+    "title": "Floating-point baseline",
+    "tags": [
+      "none"
+    ]
+  },
+  "match": {},
+  "requirements": {
+    "int8_modes": [
+      "none"
+    ],
+    "capabilities": []
+  },
+  "policy": {
+    "default": "fp16",
+    "fallback": [
+      "fp32"
+    ]
+  },
+  "tuning": {
+    "experiments": []
+  },
+  "evidence": {
+    "experiences": [],
+    "evaluations": []
+  }
+}

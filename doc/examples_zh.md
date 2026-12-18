@@ -374,3 +374,15 @@ python -m xslim -i input.onnx -o output.onnx --fp16 --ignore_op_names /model/hea
 - **YOLO 模型**：建议从 `precision_level: 1` 与 `finetune_level: 2` 起步。若输出模型中已经出现 `spacemit_functions.YoloDecode`，说明自动 decode 融合已生效；否则可考虑回退到 `truncate_var_names`。
 - **查看 Tensor 名称**：使用 [Netron](https://netron.app) 可视化 ONNX 计算图，找到用于 `custom_setting`、`truncate_var_names` 或验证 YOLO 融合结果的 Tensor / 节点名称。
 - **算子覆盖**：XSlim 2.1.0 增强了对 opset-24 `Pad`、标量规约输入、axes 输入形式规约算子、比较/逻辑算子以及现代 ONNX 导出常见激活/一元算子的支持。
+
+## v2 独立转换与实验
+
+将 [float.json](../samples/v2/float.json) 放在自己的 model.onnx 旁，先检查计划，再转换。结合[工作区指南](agent_workflow_zh.md)进行版本绑定、试验、验收和脱离 Agent 的复现。
+
+```bash
+xslim inspect -i model.onnx --json
+xslim plan -c float.json --json
+xslim quantize -c float.json -o converted.onnx --json
+```
+
+[COCO 检测样例](../samples/v2/goal-coco.json)配合[切分脚本](../samples/v2/prepare_coco.py)使用。见[评测输入与框解码约定](evaluator_v2_zh.md)。

@@ -477,3 +477,7 @@ SNR = 量化误差的能量 / 原始信号的能量。**SNR 越高，该 Tensor 
 
 - [配置参考](configuration_zh.md) — 所有 JSON 配置字段的完整说明
 - [使用示例](examples_zh.md) — 常见量化场景的分步示例
+
+## v2 实验
+
+优先使用标签和任务指标。无标签时用真实样本对比 FP32，并注明业务精度未验证。先定位上游扰动和本层误差，再对敏感组做权重、激活和输出归因。使用 [Tensor、Operator 和 Block 对照](calibration_v2_zh.md)筛选候选，在同一父计划上验证恢复收益。最终留出集不参与搜索。参阅[验收协议](evaluator_v2_zh.md)和[本地经验库](knowledge_zh.md)。

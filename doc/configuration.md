@@ -2,7 +2,7 @@
 
 [中文版](configuration_zh.md) | English
 
-XSlim is configured through a JSON file with three top-level sections. All fields are **optional** unless marked otherwise.
+Legacy XSlim configuration uses three top-level sections. See the v2 section below for precision policies. All fields are **optional** unless marked otherwise.
 
 ## Top-level Structure
 
@@ -300,3 +300,27 @@ When a model contains an unsupported ONNX operator, XSlim still reports it durin
     }
 }
 ```
+
+## Version 2 configuration in the 2.2.0 development build
+
+Set `schema_version: 2` and `precision_policy`. The [JSON Schema](../src/xslim/precision-policy.schema.json) covers the policy object. Other top-level fields are `model_parameters`, `calibration_parameters` and `quantization_parameters`. Keep legacy `precision_level`, `custom_setting`, `truncate_var_names` and ignore lists in legacy configurations. Legacy local level 3 preserves eligible computations in floating point. Check its effective behavior before migrating.
+
+| Field | Contract |
+|---|---|
+| `model_parameters` | `onnx_model`, `working_dir`, `output_prefix` and optional `opset`. Relative paths resolve from the config file. V2 binds source nodes before rewriting the graph |
+| `precision_policy.int8_mode` | `static` and `dynamic` each allow FP16 and FP32 alongside one INT8 mode. `none` is floating point only |
+| `default` and `fallback` | The default is required. Ordered fallback applies only to default decisions. An unsupported explicit request fails |
+| `profiles` | Named `mode: int8` settings. Static regions support weight, activation and bias controls on eligible operators. Dynamic MatMul needs an immutable 2D right operand and symmetric signed weights, per column by default or per tensor |
+| `rules` | Each rule has a unique `id`, `match` and `use`. Use `int8`, `fp16`, `fp32` or a named profile. Intersect all `allowed` sets. `locked: true` protects the strategy and explicit settings |
+| `calibration_parameters` | Static route only. Set `source` to `reference` (default) or `progressive`. Actual static regions need readable, nonempty sample lists. See [static regions](static_region.md) |
+| `quantization_parameters` | Static `finetune_level` is 0–3. V2 records `analysis_enable: true` as pending. Supply real inputs to `analyze` separately |
+
+Exact `node_id` or unique `name` beats a `subgraph`, then `name_glob` or constant/attribute selectors, then `op_type` or `op_types`. A subgraph selects nodes along directed paths between named `from` and `to` lists. Glob matching is case-sensitive. Conditions in a match are conjunctive. `constant_inputs` uses zero-based positions of immutable initializers. Unknown fields, empty hits, incompatible equal-priority rules, lock conflicts and structural-only selections fail. Structural nodes inside wider matches appear in the exclusion list. Reinspect after changing the source.
+
+Use `xslim capabilities --json` for operator coverage. V2 requires a floating source below 2 GB serialized that fits in memory. Both INT8 routes require opset 13 or later. Opset conversion must preserve identities. Dynamic U8×S8 MatMul limits K to 66311 for worst-case INT32 accumulation. Nested captures, private domains, two-activation MatMul dynamic quantization and unknown types have restricted coverage. Legacy large model paths remain available.
+
+See [workspaces and replay](agent_workflow.md) and [calibration and attribution](calibration_v2.md).
+
+Inspection reports `conv_weight_elements` for eligible constants. Plan `coverage` includes `int8_nodes`, `int8_conv_weight_elements`, `conv_weight_elements` and `conv_weight_fraction`. The fraction is null for a zero denominator. An INT8 route with no eligible targets reports `no_int8_target` and must be described as floating fallback. See [convolution recipes](knowledge.md). Literal Constant inputs added by opset conversion, such as Split sizes, can become initializers if source identities, domains, order and outputs remain intact. Exactly representable private float scalars consumed only in FP16 can be stored as FP16. Public and mixed-consumer literals retain their source type.
+
+Conversion rejects opset changes that alter FunctionProto definitions before writing. It restores annotations on graphs, nodes, initializers and ports with verified identity.

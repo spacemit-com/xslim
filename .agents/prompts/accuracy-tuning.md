@@ -5,6 +5,7 @@ argument-hint: "<模型或精度问题>"
 
 对「$@」执行 XSlim 精度调优。
 委派机制见 `.agents/shared/delegation.md`；run 目录、产物命名与收尾见 `.agents/shared/run.md`。
+证据分级、环境身份与脱敏见 `.agents/shared/evidence.md`。
 本次 run 目录：`.agents/workspace/acc-<slug>-<yyyymmdd>/`（`<slug>` 为改动的简短英文标识）。
 
 ## Phase 0: 分级
@@ -12,6 +13,12 @@ argument-hint: "<模型或精度问题>"
   `.agents/skills/xslim-accuracy-tuning/SKILL.md` 与 `doc/accuracy_tuning.md` / `_zh`。
 - standard（有模型和数据，需要诊断/调优）：执行 Phase 1–3。
 - substantial（判断为代码缺陷或需要改量化实现）：Phase 3 结束后按「代码缺陷升级」处理。
+
+## v2 调优前置条件
+- 查 `xslim capabilities --json` 并核对当前安装和源码。使用 `inspect` 与 `plan` 判断命中，区分静态、动态和浮点独立候选。
+- 通过 `.agents/skills/experience-management/SKILL.md` 收窄结构建议，检查用户锁与后端准入。
+- 评测前冻结真实输入、样本切分、目标与预算。没有标签时允许按数值合同验收并注明“业务精度未验证”。
+- v2 先分析累计和本地误差，再对敏感区分解 W/A。用 `search-local` 做受控对照。旧配置才使用下方数字等级。
 
 ## Phase 1: 基线与证据（先做，不可跳过）
 single 委派 `accuracy-analyst`：

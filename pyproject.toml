@@ -27,6 +27,9 @@ classifiers = [
 ]
 dynamic = ["version", "dependencies"]
 
+[project.optional-dependencies]
+coco = ["pycocotools>=2.0.7"]
+
 [project.urls]
 Homepage = "https://github.com/spacemit-com/xslim"
 Repository = "https://github.com/spacemit-com/xslim"
@@ -78,3 +81,7 @@ ignore = [
     "F841",
     "F901",
 ]
+
+[tool.setuptools.package-data]
+xslim = ["precision-policy.schema.json"]
+"xslim.knowledge" = ["recipes/*.json", "experience/*.md"]

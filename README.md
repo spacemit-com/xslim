@@ -151,3 +151,13 @@ branch naming, PR titles, code style and verification requirements, then open an
 ## License
 
 This project is licensed under the [Apache License 2.0](LICENSE).
+
+## 2.2.0 development build
+
+Install from this checkout and run `xslim capabilities --json`. Use `xslim.inspect_model(source)` and `xslim.plan_model(source, config)` to inspect structures and preview precision decisions. `xslim.quantize_onnx_model` accepts v2 policies alongside legacy configurations. Each candidate uses static INT8, dynamic INT8 or floating point, with FP16 and FP32 decisions per group. Record numerical quality and device acceptance separately.
+
+- [From configuration to workspace replay](doc/agent_workflow.md)
+- [Project installation for dsh, Codex and Claude Code](plugins/README.md)
+- [Structural recipes and offline knowledge](doc/knowledge.md)
+
+For the [COCO detection goal](samples/v2/goal-coco.json) install `python -m pip install ".[coco]"`. See [sample preparation](samples/README.md) and [partial static convolution](doc/knowledge.md).

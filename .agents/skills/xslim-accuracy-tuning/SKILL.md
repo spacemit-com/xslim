@@ -8,7 +8,22 @@ version: 0.1.0
 
 Use this skill to diagnose and improve accuracy after XSlim quantization. Focus on reusable tuning workflow, parameter selection, and report interpretation. Keep the main reasoning in this file and load reference files only when a task needs deeper detail.
 
+For v2 tuning, read `doc/agent_workflow.md`, `doc/calibration_v2.md` and
+`.agents/shared/evidence.md`. Use `inspect` and `plan` to pin node identity,
+route and locks. Retrieve transferable observations through
+`.agents/skills/experience-management/SKILL.md`. Keep static and dynamic
+INT8 in separate candidates. Only the legacy workflow below uses numbered levels.
+
 When the user asks to bootstrap work from an ONNX file, prefer the bundled script `scripts/bootstrap_xslim_project.py` instead of manually drafting the config and demo files. Use the script to inspect model inputs, choose a starter quantization profile, and scaffold a runnable demo project.
+
+## Convolutional models on v2
+
+Check the graph and output semantics. For decoded detectors with labels, use the COCO
+contract in `doc/evaluator_v2.md` and freeze the input IDs, letterbox, NMS and ORT settings.
+For MobileNet-style classifiers use paired Top-1 and inspect individual layer recovery.
+Compare a floating baseline, the generic static recipe and a bounded `base/conv-budget`
+candidate from `doc/knowledge.md`. Inspect planned coverage, actual Q/DQ, profiling
+and board latency separately. The experiment can fail even when the model shrinks.
 
 ## Overview
 

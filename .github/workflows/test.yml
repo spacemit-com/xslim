@@ -34,6 +34,7 @@ jobs:
         python -m pip install --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cpu
         grep -vE '^torch' requirements.txt | python -m pip install --upgrade --upgrade-strategy eager -r /dev/stdin --index-url https://pypi.org/simple
         python -m pip install --upgrade --no-deps -e .
+        python -m pip install "pycocotools>=2.0.7"
     - name: Run unit and end-to-end tests
       env:
         XSLIM_TEST_MODEL_CACHE: .cache/test-models
