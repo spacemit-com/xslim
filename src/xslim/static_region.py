@@ -14,13 +14,15 @@ _DENSE = frozenset({"Conv", "Gemm", "MatMul", "ConvTranspose"})
 STATIC_OPS = _DENSE | {"Add", "Mul", "Sub", "Relu"}
 
 
-def validate_static_profile(node, profile):
+def validate_static_profile(node, profile, constants, overridable):
     """Check backend constraints before loading PPQ or any calibration input."""
     if node.domain not in ("", "ai.onnx") or profile.get("mode", "int8") != "int8":
         raise ValueError(f"UNSUPPORTED_REGION: expected a static ONNX op at {node.name}")
     dense = node.op_type in _DENSE
     if node.op_type not in STATIC_OPS:
         raise ValueError(f"UNSUPPORTED_REGION: static INT8 for {node.op_type} at {node.name}")
+    if any(name in overridable for name in node.input):
+        raise ValueError(f"UNSUPPORTED_REGION: cannot freeze an overridable initializer at {node.name}")
     weight = profile.get("weight", {})
     if weight and (not dense or weight.get("dtype", "int8") != "int8" or not weight.get("symmetric", True)):
         raise ValueError(f"UNSUPPORTED_REGION: weight requires a symmetric int8 constant at {node.name}")
@@ -35,6 +37,8 @@ def validate_static_profile(node, profile):
     if bias and (not dense or node.op_type == "MatMul" or
                  (bias == "int32" and (len(node.input) < 3 or not node.input[2]))):
         raise ValueError(f"UNSUPPORTED_REGION: no compatible Bias at {node.name}")
+    if bias == "int32" and node.input[2] not in constants:
+        raise ValueError(f"UNSUPPORTED_REGION: INT32 Bias must be constant at {node.name}")
     activation = profile.get("activation", {})
     if activation.get("selection", "tensor") != "tensor":
         raise ValueError(f"UNSUPPORTED_REGION: {node.name} requires separate tuning data. "
@@ -43,8 +47,20 @@ def validate_static_profile(node, profile):
         raise ValueError(f"UNSUPPORTED_REGION: symmetric uint8 activation at {node.name}")
 
 
+def _backend_calibration(calibration):
+    # V2 decodes named archives itself. The legacy settings only see ready tensor inputs.
+    inputs = calibration["input_parameters"]
+    if not any(item.get("file_type") == "npz" for item in inputs):
+        return calibration
+    if (any(item.get("file_type") != "npz" or item.get("preprocess_file") for item in inputs)
+            or len({item["data_list_path"] for item in inputs}) != 1):
+        raise ValueError("Named NPZ inputs require one shared calibration list and preprocessed tensors")
+    return {**calibration, "input_parameters": [dict(item, file_type="npy") for item in inputs]}
+
+
 def _source_batches(model, settings, input_configs):
     from .calibration_helper import CalibrationCollect
+    from .evaluator import load_sample
 
     calibration = settings.calibration_parameters
     parameters = calibration.input_parameters
@@ -76,11 +92,13 @@ def _source_batches(model, settings, input_configs):
     count = min(lengths.pop(), calibration.calibration_step * batch_size)
     if count % batch_size:
         raise ValueError("Incomplete final calibration batch")
+    named = input_configs[0].get("file_type") == "npz"
     preprocess = CalibrationCollect(parameters, calibration_device="cpu")
     for offset in range(0, count, batch_size):
         items = {name: rows[offset:offset + batch_size] for name, rows in sources.items()}
         files = {p.input_name: items[p.input_name] for p in parameters if p.preprocess_file or p.file_type != "npy"}
         batch = preprocess(files)
+        archives = [load_sample(Path(path), by_name, "npz") for path in next(iter(items.values()))] if named else []
         result = {}
         for param in parameters:
             name = param.input_name
@@ -92,9 +110,14 @@ def _source_batches(model, settings, input_configs):
                         raise ValueError(f"Specify a concrete input_shape for raw calibration input {name}")
                     arr = arr.reshape([batch_size, *param.input_shape[1:]])
             else:
-                values = [np.load(path, allow_pickle=False) for path in items[name]]
+                if named:
+                    values = [case[name] for case in archives]
+                    if any(x.ndim != len(dims) for x in values):
+                        raise ValueError(f"Expected the full input shape in NPZ for {name}")
+                else:
+                    values = [np.load(path, allow_pickle=False) for path in items[name]]
                 if any(x.dtype.name != param.dtype for x in values):
-                    raise ValueError(f"Expected {param.dtype} NPY data for {name}")
+                    raise ValueError(f"Expected {param.dtype} calibration data for {name}")
                 if values[0].ndim == len(dims) - 1:
                     arr = np.stack(values)
                 else:
@@ -290,9 +313,12 @@ def convert_static_regions(model, regions, profiles, config, report=None):
     """Return a new model with static QDQ fragments in the original source order."""
     if not regions:
         return deepcopy(model)
+    graph = model.graph
+    params = {p.name: p for p in graph.initializer}
+    overridable = params.keys() & {v.name for v in graph.input}
     for region in regions:
         for i in region:
-            validate_static_profile(model.graph.node[i], profiles.get(i, {}))
+            validate_static_profile(graph.node[i], profiles.get(i, {}), params, overridable)
     if not config.get("calibration_parameters", {}).get("input_parameters"):
         raise ValueError("MISSING_INPUTS: real calibration data required for static INT8")
 
@@ -300,14 +326,12 @@ def convert_static_regions(model, regions, profiles, config, report=None):
     from .xslim_setting import XSlimSettingFactory
 
     settings = XSlimSettingFactory.from_json({
-        "calibration_parameters": config.get("calibration_parameters", {}),
+        "calibration_parameters": _backend_calibration(config["calibration_parameters"]),
         "quantization_parameters": config.get("quantization_parameters", {}),
     })
     reference = onnx.shape_inference.infer_shapes(model)
     inferred = reference.graph
     infos = {v.name: v for v in (*inferred.input, *inferred.value_info, *inferred.output)}
-    graph = model.graph
-    params = {p.name: p for p in graph.initializer}
     users = {v: set() for n in graph.node for v in n.output}
     for idx, node in enumerate(graph.node):
         for v in node.input:

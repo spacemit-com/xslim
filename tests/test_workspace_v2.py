@@ -44,6 +44,41 @@ class WorkspaceTests(unittest.TestCase):
     def command(self, name, *args):
         return execute([name, "--workspace", str(self.run_dir), *map(str, args)])
 
+    def test_workspace_equals_dispatch(self):
+        flag = f"--workspace={self.run_dir}"
+        plan = execute(["plan", flag, "-c", str(self.config)])
+        self.assertEqual(execute(["quantize", flag])["candidate"], plan["digest"])
+        result = execute(["analyze", flag, "--mode", "sensitivity", "--restore", "fp32"])
+        self.assertEqual(result["parent"], plan["digest"])
+
+    def test_named_npz_calibration_shares_the_bound_input_list(self):
+        model = onnx.load(self.source)
+        del model.graph.initializer[:]
+        model.graph.input.append(h.make_tensor_value_info("w", T.FLOAT, [1, 2]))
+        onnx.save(model, self.source)
+        goal = json.loads(self.goal.read_text())
+        goal.update(workspace="multi", routes=["static"])
+        goal["inputs"].update(format="npz", calibration="calibration.txt")
+        for i, split in enumerate(["tuning", "validation", "calibration"]):
+            np.savez(self.root / f"{split}.npz", x=np.array([[1, i]], np.float32), w=np.array([[.2, .5]], np.float32))
+            (self.root / f"{split}.txt").write_text(f"{split}.npz\n" * (10 if split == "calibration" else 1))
+        self.goal.write_text(json.dumps(goal))
+        self.run_dir = self.root / "multi"
+        execute(["prepare", "--goal", str(self.goal)])
+        self.cfg["precision_policy"] = {"int8_mode": "static", "default": "int8"}
+        inputs = [{"file_type": "npz", "input_name": name, "data_list_path": "calibration.txt"} for name in ("w", "x")]
+        self.cfg["calibration_parameters"] = {"input_parameters": inputs, "calibration_step": 10}
+        self.cfg["quantization_parameters"] = {"finetune_level": 0}
+        self.config.write_text(json.dumps(self.cfg))
+        self.command("plan", "-c", self.config)
+        out = onnx.load(self.command("quantize")["model"])
+        self.assertEqual({node.input[0] for node in out.graph.node if node.op_type == "QuantizeLinear"
+                          and node.input[0] in {"w", "x"}}, {"w", "x"})
+        inputs[0]["data_list_path"] = "validation.txt"
+        self.config.write_text(json.dumps(self.cfg))
+        with self.assertRaisesRegex(ValueError, "calibration list"):
+            self.command("plan", "-c", self.config)
+
     def test_cache_resume_and_replay(self):
         plan = self.command("plan", "-c", self.config)
         a = self.command("quantize")
@@ -194,8 +229,19 @@ class WorkspaceTests(unittest.TestCase):
             self.command("search-local", "--request", q)
         trial["tuning"] = [{"x": "tuning.npy"}]
         q.write_text(json.dumps(trial))
-        result = self.command("search-local", "--request", q)
+        result = execute(["search-local", f"--workspace={self.run_dir}", "--request", str(q)])
         self.assertEqual(result["trial_count"], 2)
+        self.assertEqual(self.command("status")["used"]["local_trials"], 2)
+
+    def test_interrupted_search_charges_each_started_trial(self):
+        from unittest.mock import patch
+
+        path = self.root / "search.json"
+        path.write_text(json.dumps({"selection": "tensor", "domains": ["x"], "tuning": [{"x": "tuning.npy"}],
+                                    "parameters": {"x": [{"scale": s, "zero_point": 0} for s in (1, .5, .25)]}}))
+        with patch("xslim.calibration_v2.search.output_loss", side_effect=[{"nmse": 1.}, RuntimeError("interrupted")]):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                execute(["search-local", "--workspace", str(self.run_dir), "--request", str(path)])
         self.assertEqual(self.command("status")["used"]["local_trials"], 2)
 
     def test_cross_model_evidence_suggests_without_overriding_recipe(self):
@@ -203,6 +249,8 @@ class WorkspaceTests(unittest.TestCase):
 
         goal = json.loads(self.goal.read_text())
         goal["knowledge"] = {"mode": "shared_local"}
+        # A finite measurement that misses the gate still proves a recovery.
+        goal["accuracy"]["outputs"][0]["max_nmse"] = 0
         cfg = {"schema_version": 2, "precision_policy": {"int8_mode": "none", "default": "fp16"}}
         self.config.write_text(json.dumps(cfg))
         for split, value in [("tuning", 1.0), ("validation", 1.5)]:
@@ -227,7 +275,7 @@ class WorkspaceTests(unittest.TestCase):
                     break
                 plan = self.command("plan", "-c", self.config)
                 self.command("quantize")
-                self.command("evaluate")
+                self.assertFalse(self.command("evaluate")["passed"])
                 self.patch.write_text(json.dumps({"schema_version": 1, "base_plan_digest": plan["digest"],
                                                   "overrides": [{"group_id": plan["nodes"][0]["group_id"],
                                                                  "use": "fp32"}]}))

@@ -208,11 +208,19 @@ def _capability(node, types, constants, route):
     return choices
 
 
-def _resolve(node, choices, policy, matches):
+def _resolve(node, choices, policy, matches, constants, overridable):
     profiles = policy.get("profiles", {})
 
     def spec(token):
         return profiles.get(token, {"mode": token})
+
+    def validate(candidate):
+        if candidate["mode"] != "int8":
+            return
+        if policy["int8_mode"] == "static":
+            validate_static_profile(node, candidate, constants, overridable)
+        elif not candidate.get("weight", {}).get("symmetric", True):
+            raise ValueError("UNSUPPORTED: dynamic MatMul requires symmetric int8 weights")
 
     allowed = set(choices)
     for _, rule in matches:
@@ -231,13 +239,25 @@ def _resolve(node, choices, policy, matches):
         if chosen["mode"] not in allowed:
             code = "UNSUPPORTED" if chosen["mode"] not in choices else "LOCK_CONFLICT"
             raise ValueError(f"{code}: {node.name} {sources}, available: {sorted(allowed)}")
+        validate(chosen)
         if locked:
             allowed = {chosen["mode"]}
         return chosen, sources, locked, sorted(allowed), None
+    unsupported = None
     for idx, token in enumerate([policy["default"], *policy.get("fallback", [])]):
         chosen = spec(token)
-        if chosen["mode"] in allowed:
-            return chosen, [], False, sorted(allowed), policy["default"] if idx else None
+        if chosen["mode"] not in allowed:
+            continue
+        try:
+            validate(chosen)
+        except ValueError as exc:
+            unsupported = exc
+            if token == "int8":
+                allowed.remove("int8")
+            continue
+        return chosen, [], False, sorted(allowed), policy["default"] if idx else None
+    if unsupported is not None:
+        raise unsupported
     raise ValueError(f"UNSUPPORTED: default for {node.name or node.op_type}, available: {choices}")
 
 
@@ -261,6 +281,7 @@ def plan_model(source, config):
         ids[profile["nodes"][i]["id"]] = i
     graph_inputs = {x.name for x in m.graph.input}
     constants = {w.name: w for w in m.graph.initializer if w.name not in graph_inputs}
+    overridable = graph_inputs.intersection(w.name for w in m.graph.initializer)
     types = value_types(onnx.shape_inference.infer_shapes(m, check_type=True))
     capabilities = [_capability(n, types, constants, route) for n in nodes]
     matches = defaultdict(list)
@@ -280,12 +301,7 @@ def plan_model(source, config):
     decisions = profile["nodes"]
     for i, n in enumerate(nodes):
         choices = capabilities[i]
-        spec, rules, locked, allowed, fallback = _resolve(n, choices, policy, matches[i])
-        if spec["mode"] == "int8":
-            if route == "static":
-                validate_static_profile(n, spec)
-            elif not spec.get("weight", {}).get("symmetric", True):
-                raise ValueError("UNSUPPORTED: dynamic MatMul requires symmetric int8 weights")
+        spec, rules, locked, allowed, fallback = _resolve(n, choices, policy, matches[i], constants, overridable)
         decisions[i].update(precision=spec["mode"], profile=spec, rules=rules, locked=locked,
                             allowed=allowed, fallback_from=fallback, group_id="g_" + decisions[i]["id"][2:])
     indices = [i for i, n in enumerate(decisions) if route == "static" and n["precision"] == "int8"]

@@ -377,6 +377,8 @@ python -m xslim -i input.onnx -o output.onnx --fp16 --ignore_op_names /model/hea
 
 ## v2 独立转换与实验
 
+多输入工作区可用 `np.savez("case.npz", x=x, mask=mask)` 保存每批预处理数据，键名使用真实 ONNX 输入名。把归档逐行写入 `inputs.calibration` 指向的清单。静态配置的 `calibration_parameters.input_parameters` 分别填写 `x` 和 `mask`，两项都用 `file_type: "npz"` 和相同的 `data_list_path`。详见[静态子图输入](static_region_zh.md)。
+
 将 [float.json](../samples/v2/float.json) 放在自己的 model.onnx 旁，先检查计划，再转换。结合[工作区指南](agent_workflow_zh.md)进行版本绑定、试验、验收和脱离 Agent 的复现。
 
 ```bash

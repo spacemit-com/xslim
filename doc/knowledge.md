@@ -21,6 +21,8 @@ Instead of `-i`, supply `--profile profile.json` or `--workspace run` containing
 
 ## Record a measured pair
 
+Trial identity includes the execution environment. CPU and device measurements of the same candidate remain separate. Conflicting results under the same environment and trial require rechecking.
+
 Use `KnowledgeStore.record(event)` or `xslim knowledge extract --event event.json --json` after an attributable precision change. Use one event per metric with the following fields.
 
 | Field | Contract |

@@ -26,6 +26,8 @@ model = xslim.quantize_onnx_model("float.json", output_path="candidate.onnx")
 
 ## 持久工作区
 
+`--workspace run` 和 `--workspace=run` 都选择工作区模式。局部搜索在每次实际评测开始时扣减预算，包括基线和中断的评测。命中缓存不重复扣减。
+
 选用 [数值目标](../samples/v2/goal-numeric.json) 或 [分类目标](../samples/v2/goal-task.json)或 [COCO 检测目标](../samples/v2/goal-coco.json) 并另存为 `goal.json`。样例中的设备、名字、阈值、预算和形状都需在实验前按实际合同确定。源模型和数据必须来自自己的工程。`inputs` 的 tuning、validation、可选 calibration 是文件清单，清单内路径相对清单文件解析。预处理后的输入保留完整形状和类型。最终验证集必须独立。详见[评测协议](evaluator_v2_zh.md)。
 
 ```bash

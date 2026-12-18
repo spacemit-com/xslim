@@ -21,6 +21,8 @@ xslim knowledge search --query matmul --lang zh --json
 
 ## 登记配对测量
 
+试验身份包含执行环境。同一候选的 CPU 和板端结果分别登记，同一环境中同一试验出现相互矛盾的结果时需要复核。
+
 对可以归因的单项精度修改，使用 `KnowledgeStore.record(event)` 或 `xslim knowledge extract --event event.json --json`。每项指标单独记录一个事件。
 
 | 字段 | 约定 |

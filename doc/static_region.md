@@ -16,6 +16,10 @@ to that list. NPY values must match the model dtype. They may include their batc
 or provide one sample per file without the batch dimension. Image and raw input use the existing
 preprocessing settings. Raw input needs concrete non-batch dimensions.
 
+To share one workspace calibration list, set `file_type` to `npz` on every input and use the
+same `data_list_path` as `inputs.calibration`. Each archive must contain one preprocessed tensor
+per model input with matching name, dtype and full rank. Omit `preprocess_file`.
+
 `calibration_step` limits the number of batches. Empty lists, nonfinite inputs and incomplete
 final batches are invalid. For multiple regions, XSlim collects the requested intermediate inputs
 in one CPU ONNX Runtime pass per batch with graph optimization disabled. Only the required
@@ -23,6 +27,10 @@ boundaries are spooled to a temporary file during conversion. Allow enough tempo
 for their full-precision values. The report lists the actual number of batches.
 
 ## Supported profiles
+
+Static operators cannot freeze an initializer that is also a graph input. An unsupported default
+follows the configured fallback order. Explicit unsupported rules fail during planning.
+A runtime bias stays FP32. INT32 bias requires an immutable initializer.
 
 - Static data boundaries use FP32. Supported standard-domain operators are Conv, ConvTranspose,
   Gemm, MatMul with constant weights, Add, Sub, Mul and Relu. ConvTranspose uses uniform

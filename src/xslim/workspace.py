@@ -214,7 +214,7 @@ def _learn(root, state, key, goal):
                    "device_verified", "dataset_fingerprint", "session_config")
     if any(left.get(k) != right.get(k) for k in environment):
         return
-    if goal["accuracy"]["kind"] == "numeric" and (left.get("failed_outputs") or right.get("failed_outputs")):
+    if goal["accuracy"]["kind"] == "numeric" and not all(r.get("nmse_comparable") for r in (left, right)):
         return
     before = load_json(root / "plans" / f"{parent}.json")["plan"]
     after = record["plan"]
@@ -407,9 +407,8 @@ def _local_search(root, state, goal, request_path):
     if "wall_time_s" in limits:
         seconds = limits["wall_time_s"] - (time.time() - state["started"])
         request["max_time_s"] = min(seconds, request.get("max_time_s", seconds))
-    report = run_search(request, base_dir=request_path.parent)
-    state["used"]["local_trials"] += report["trial_count"]
-    return report
+    return run_search(request, base_dir=request_path.parent,
+                      on_trial_start=lambda: _spend(root, state, goal, "local_trials"))
 
 
 def _run_locked(root, state, goal, command, args):

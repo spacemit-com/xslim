@@ -385,4 +385,6 @@ xslim plan -c float.json --json
 xslim quantize -c float.json -o converted.onnx --json
 ```
 
+For a multi-input workspace, save each preprocessed batch with `np.savez("case.npz", x=x, mask=mask)`, using the real ONNX input names. List these archives in `inputs.calibration`. In the static configuration use two entries in `calibration_parameters.input_parameters`, one for `x` and one for `mask`. Give both entries `file_type: "npz"` and the same `data_list_path`. See [static inputs](static_region.md).
+
 Use the [COCO goal](../samples/v2/goal-coco.json) with the [split helper](../samples/v2/prepare_coco.py) and the [detection contract](evaluator_v2.md).

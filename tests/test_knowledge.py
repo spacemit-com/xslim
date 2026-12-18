@@ -30,6 +30,15 @@ class TestKnowledge(unittest.TestCase):
         self.home = Path(d.name)
         self.store = KnowledgeStore(home=self.home)
 
+    def test_trial_ids_are_local_to_an_environment(self):
+        cpu = self.store.record(observation(environment="cpu"))
+        ep = self.store.record(observation(environment="ep"))
+        self.assertNotEqual(cpu["id"], ep["id"])
+        self.assertEqual(ep["status"], "observed")
+        conflict = self.store.record(observation(environment="ep", value=.03))
+        self.assertEqual(conflict["status"], "recheck")
+        self.assertEqual(self.store.record(observation(environment="cpu"))["status"], "observed")
+
     def test_repeats_count_once_per_model_and_duplicate_is_idempotent(self):
         first = self.store.record(observation())
         self.assertEqual("observed", first["status"])

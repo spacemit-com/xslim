@@ -87,6 +87,22 @@ class LocalModels(unittest.TestCase):
 
 
 class TestLocalSearch(LocalModels):
+    def test_deadline_keeps_best_completed_trial(self):
+        from unittest.mock import patch
+        from xslim.calibration_v2.search import search_block
+
+        now = 0
+
+        def score(params):
+            nonlocal now
+            now += 1
+            return {"nmse": params["x"]}
+
+        with patch("xslim.calibration_v2.search.monotonic", side_effect=lambda: now):
+            result = search_block({"x": [3, 2, 1]}, score, max_time_s=1.5)
+        self.assertEqual(result["stop_reason"], "max_time_s")
+        self.assertEqual((result["trial_count"], result["selected"]["x"]), (2, 2))
+
     def test_matmul_reverses_tensor_and_operator_rankings(self):
         make_model(self.root / "matmul.onnx", [helper.make_node("MatMul", ["x", "w"], ["out"])],
                    {"x": [1, 2]}, {"out": [1, 1]}, {"w": [[1], [10]]})

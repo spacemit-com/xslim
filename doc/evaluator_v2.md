@@ -10,6 +10,8 @@
 
 ## Accuracy choices
 
+For numeric goals, `nmse_comparable` identifies whether the worst NMSE can support a paired observation. Measured improvements and regressions count even across the acceptance threshold. A failed exact or near-zero check, or a run without any normalized floating-point measurement, prevents automatic learning from that score. Acceptance still checks every output.
+
 ```json
 {
   "kind": "numeric",

@@ -110,7 +110,7 @@ def _observation(event, key):
             delta = -delta
         outcome = "positive" if delta > tolerance else "negative" if delta < -tolerance else "tie"
     trial = [_identity(event.get(f), f) for f in ("run_id", "trial_id")]
-    experiment = _digest(key, [trial, topic["metric"], metric])
+    experiment = _digest(key, [trial, topic["metric"], metric, topic["environment_key"]])
     digest = _digest(key, [topic, model, baseline, candidate, status])
     return _json(topic), (experiment, digest, _digest(key, model), outcome)
 

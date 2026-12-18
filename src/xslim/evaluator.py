@@ -133,7 +133,8 @@ def dataset_fingerprint(goal, split="tuning"):
     return _dataset(goal, split)[-1]
 
 
-def _feed(path, names, fmt):
+def load_sample(path, names, fmt):
+    """Read one preprocessed case with the exact model input names."""
     if path.suffix == ".npy" and len(names) == 1 and fmt in ("npy", None):
         feed = {names[0]: np.load(path, allow_pickle=False)}
     elif path.suffix == ".npz" and fmt in ("npz", None):
@@ -231,7 +232,7 @@ def _runner(path, goal, ep_lib, inputs):
     names = [v.name for v in runner.get_inputs()]
     buckets = {}
     for sample in inputs:
-        data = _feed(sample, names, goal["inputs"].get("format"))
+        data = load_sample(sample, names, goal["inputs"].get("format"))
         shape = tuple((n, tuple(v.shape)) for n, v in sorted(data.items()))
         buckets.setdefault(shape, []).append(sample)
     if target.get("shapes"):
@@ -244,7 +245,7 @@ def _runner(path, goal, ep_lib, inputs):
         with TemporaryDirectory() as tmp:
             for idx, paths in enumerate(buckets.values()):
                 probe = _session(path, target, device, Path(tmp) / f"probe_{idx}")
-                probe.run(None, _feed(paths[0], names, goal["inputs"].get("format")))
+                probe.run(None, load_sample(paths[0], names, goal["inputs"].get("format")))
                 events = json.loads(Path(probe.end_profiling()).read_text(encoding="utf-8"))
                 providers = {e["args"]["provider"] for e in events
                              if e.get("cat") == "Node" and e.get("args", {}).get("provider")}
@@ -266,11 +267,14 @@ def _check_numeric(ref, data, spec, report):
     if np.max(np.abs(x)) <= atol:
         error = float(np.max(np.abs(x - y)))
         report["zero_max_abs"] = max(report["zero_max_abs"], error)
+        if error > atol:
+            report["nmse_comparable"] = False
         return error <= atol
     norm_x, norm_y = np.linalg.norm(x), np.linalg.norm(y)
     nmse = float((np.linalg.norm(x - y) / norm_x) ** 2)
     if not math.isfinite(nmse):
         raise ValueError("Nonfinite normalized error")
+    report.setdefault("nmse_comparable", True)
     report["candidate"] = max(report["candidate"], nmse)
     if not norm_y:
         return False
@@ -325,7 +329,7 @@ def evaluate_pair(source_path, candidate_path, goal, split="tuning", *, ep_lib=N
     ref_correct = cand_correct = 0
     failed = set()
     for path in paths:
-        data = _feed(path, names, goal["inputs"].get("format"))
+        data = load_sample(path, names, goal["inputs"].get("format"))
         ref_out = reference.run(None, data)
         actual = current.run(None, data)
         if len(outputs) != len(ref_out) or len(outputs) != len(actual):
@@ -362,6 +366,7 @@ def evaluate_pair(source_path, candidate_path, goal, split="tuning", *, ep_lib=N
             elif name in specs and specs[name].get("dtype") != ref.dtype.name:
                 raise ValueError(f"Declared output dtype differs for {name}")
             elif not np.array_equal(ref, values):
+                report["nmse_comparable"] = False
                 failed.add(name)
 
     if detection:
@@ -373,6 +378,8 @@ def evaluate_pair(source_path, candidate_path, goal, split="tuning", *, ep_lib=N
         report.update(metric_name="top1", direction="maximize", baseline=ref_correct / n,
                       candidate=cand_correct / n, drop=drop, passed=drop <= max_drop, task_accuracy="measured")
     else:
+        # No normalized measurement exists for an all-zero or integer-only reference.
+        report.setdefault("nmse_comparable", False)
         report.update(metric_name="worst_nmse", direction="minimize", sample_count=len(paths),
                       failed_outputs=sorted(failed), passed=not failed, task_accuracy="unverified")
         report["unverified"].append("task_accuracy")
@@ -396,7 +403,7 @@ def measure(candidate_path, goal, *, ep_lib=None):
     runner, names, buckets, report = _runner(candidate_path, goal, ep_lib, paths)
     results = []
     for shape, files in buckets.items():
-        cases = [_feed(p, names, goal["inputs"].get("format")) for p in files[:max(warmup, iterations)]]
+        cases = [load_sample(p, names, goal["inputs"].get("format")) for p in files[:max(warmup, iterations)]]
         rounds = []
         for _ in range(repeats):
             for i in range(warmup):

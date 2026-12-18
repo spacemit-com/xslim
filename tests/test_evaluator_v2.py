@@ -62,11 +62,13 @@ class TestEvaluator(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertEqual(report["candidate"], 4.)
         self.assertEqual(report["min_cosine"], -1.)
+        self.assertTrue(report["nmse_comparable"])
         self.assertIn("task_accuracy", report["unverified"])
         np.save(self.root / "a.npy", np.zeros((1, 2), np.float32))
         zeros = evaluate_pair(self.source, self.candidate, self.goal)
         self.assertTrue(zeros["passed"])
         self.assertIsNone(zeros["min_cosine"])
+        self.assertFalse(zeros["nmse_comparable"])
         json.dumps(zeros, allow_nan=False)
 
     def test_classification_compares_against_labels_and_makes_no_device_claim(self):
@@ -97,6 +99,7 @@ class TestEvaluator(unittest.TestCase):
         result = evaluate_pair(self.source, self.candidate, self.goal)
         self.assertFalse(result["passed"])
         self.assertIn("id", result["failed_outputs"])
+        self.assertFalse(result["nmse_comparable"])
 
     def test_refuses_bad_data_and_missing_outputs(self):
         self.goal["accuracy"]["outputs"][0]["name"] = "wrong"

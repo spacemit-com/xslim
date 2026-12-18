@@ -55,13 +55,14 @@ def execute(argv):
                 raise ValueError("Choose a new profile output path")
             write_json(args.output, result)
         return result
-    if command in ("analyze", "search-local") and "--workspace" not in rest:
+    workspace = any(arg == "--workspace" or arg.startswith("--workspace=") for arg in rest)
+    if command in ("analyze", "search-local") and not workspace:
         from .calibration_v2 import run_analysis, run_search
         parser.add_argument("--request", type=Path, required=True)
         args = parser.parse_args(rest)
         fn = run_analysis if command == "analyze" else run_search
         return fn(load_json(args.request), base_dir=args.request.resolve().parent)
-    if command in ("plan", "quantize") and "--workspace" not in rest:
+    if command in ("plan", "quantize") and not workspace:
         parser.add_argument("-c", "--config", required=True)
         parser.add_argument("-i", "--input")
         if command == "quantize":

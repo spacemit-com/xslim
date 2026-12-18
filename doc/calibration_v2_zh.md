@@ -40,7 +40,7 @@ Path("analysis.json").write_text(json.dumps(analysis))
 
 - `selection` 支持 `tensor`（单个已采集张量）、`operator`（单个 FP32 算子）、`block`（局部 FP32 子图）。后两种使用关闭图优化的 ORT CPU。`domains` 填写实际的激活张量名，同一张量的所有消费者共享这一处 Q/DQ。传入已经分离的、支持 Q/DQ 的 ONNX 子图，要求张量名唯一且无嵌套控制流。所有图输出参与评分。
 - 可直接提供示例中的标量 `parameters`，也可替换为 `"calibration": [{"x":"fit.npy"}], "candidates": [{"method":"minmax"},{"method":"percentile","value":0.9999},{"method":"mse"},{"method":"kl"}]`。在 `activation` 中选择逐张量 int8（默认）、uint8 或对称范围。只有同一观测域才能共享统计。v2 按 batch 计算分位点再平均。MSE 与 KL 在直方图上共用候选裁剪范围，v2 的 `default` 组合归一化的 MSE 和 KL 得分。旧版转换仍使用旧 Observer。
-- 每个域的第一个候选构成初始方案，同分保留原选择。`output_nmse` 对每个输出跨调优 batch 累计误差平方和，除以参考能量（下限 1e-12），再对各浮点输出等权求均值。非浮点输出逐值精确匹配。`coordinate_descent` 支持 `locked`、`pairwise`（域名对）、`max_rounds`、`max_trials`、`max_time_s` 和 `tuning_samples`（输入映射个数）。基线计一次试验。搜索时间预算覆盖试验评估，不中断已启动的推理。返回有效参数、来源算法、选中序号和各次得分。入选设置仍需实际转换和目标机验证。
+- 每个域的第一个候选构成初始方案，同分保留原选择。`output_nmse` 对每个输出跨调优 batch 累计误差平方和，除以参考能量（下限 1e-12），再对各浮点输出等权求均值。非浮点输出逐值精确匹配。`coordinate_descent` 支持 `locked`、`pairwise`（域名对）、`max_rounds`、`max_trials`、`max_time_s` 和 `tuning_samples`（输入映射个数）。基线计一次试验。搜索时间预算覆盖试验评估。若已开始的试验在截止时间后完成，仍参与本轮选优，随后停止搜索。返回有效参数、来源算法、选中序号和各次得分。入选设置仍需实际转换和目标机验证。
 - `ActivationCollector` 与 `select_activation` 还支持静态校准中有限采样的 Tensor 评分。独立搜索使用明确提供的调优数据。局部收益不能证明设备性能或任务精度达标。
 
 ## 分析约定

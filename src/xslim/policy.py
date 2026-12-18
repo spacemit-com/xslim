@@ -114,7 +114,7 @@ def read_config(config):
             if not isinstance(item.get("data_list_path"), str) or not item["data_list_path"]:
                 raise ValueError("MISSING_INPUTS: real calibration data_list_path required")
             item["data_list_path"] = str((base / item["data_list_path"]).resolve())
-            if item.get("file_type", "img") not in ("img", "npy", "raw"):
+            if item.get("file_type", "img") not in ("img", "npy", "raw", "npz"):
                 raise ValueError("Unsupported calibration file_type")
             if item.get("preprocess_file") and ":" in item["preprocess_file"]:
                 file_name, func = item["preprocess_file"].rsplit(":", 1)

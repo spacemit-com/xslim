@@ -94,6 +94,10 @@ class _RegionQuantizer(XSlimQuantizer):
         profile = self.profiles[operation.name]
         self._bias_to_fp32 = profile.get("bias", {}).get("dtype", "fp32") == "fp32"
         config = super().init_quantize_config(operation)
+        # The legacy quantizer only applies its FP32 bias switch to initializers.
+        if (self._bias_to_fp32 and operation.type in {"Conv", "ConvTranspose", "Gemm"}
+                and operation.num_of_input == 3):
+            config.input_quantization_config[2].state = QuantizationStates.FP32
         granularity = profile.get("weight", {}).get("granularity")
         if granularity:
             weight = config.input_quantization_config[1]

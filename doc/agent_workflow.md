@@ -26,6 +26,8 @@ model = xslim.quantize_onnx_model("float.json", output_path="candidate.onnx")
 
 ## Persistent workspaces
 
+Both `--workspace run` and `--workspace=run` select workspace execution. A local search charges every distinct trial when it starts, including the baseline and interrupted evaluations. Cache hits do not consume a trial.
+
 Adapt the [numerical goal](../samples/v2/goal-numeric.json), [classification goal](../samples/v2/goal-task.json) or [COCO detection goal](../samples/v2/goal-coco.json) as `goal.json`. Set the actual device, names, shapes, thresholds and budget before experimentation. Supply the source and your own data. The tuning, validation and optional calibration entries under `inputs` refer to file lists. Paths inside each list resolve relative to the list itself. Keep the original dimensions and dtype of preprocessed inputs. Reserve an independent validation set. See the [evaluation contract](evaluator_v2.md).
 
 ```bash

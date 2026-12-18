@@ -10,6 +10,7 @@ import onnx
 from onnx import TensorProto, helper, numpy_helper
 import onnxruntime as ort
 
+from xslim.precision import plan_model
 from xslim.static_region import convert_static_regions
 
 
@@ -160,6 +161,47 @@ class TestStaticRegion(unittest.TestCase):
         self.assertCountEqual(dtypes, [TensorProto.INT8, TensorProto.UINT8])
         for out in infer(result, x=self.samples):
             np.testing.assert_allclose(out, self.samples, rtol=0, atol=0.02)
+
+    def test_overridable_initializer_cannot_be_frozen_in_static_region(self):
+        source = model([helper.make_node("Add", ["x", "offset"], ["y"], name="sum")],
+                       [numpy_helper.from_array(self.samples, "offset")],
+                       [value("x"), value("offset")], [value("y")])
+        policy = {"int8_mode": "static", "default": "int8", "fallback": ["fp32"]}
+        config = {"schema_version": 2, "precision_policy": policy}
+        self.assertEqual(plan_model(source, config)["nodes"][0]["precision"], "fp32")
+        policy["rules"] = [{"id": "forced", "match": {"name": "sum"}, "use": "int8"}]
+        with self.assertRaisesRegex(ValueError, "UNSUPPORTED"):
+            plan_model(source, config)
+        with self.assertRaisesRegex(ValueError, "overridable"):
+            convert_static_regions(source, [[0]], {}, self.config())
+
+    def test_default_falls_back_for_unsupported_static_profile(self):
+        weight = numpy_helper.from_array(np.ones((1, 1, 3, 3), np.float32), "w")
+        source = model([helper.make_node("ConvTranspose", ["x", "w"], ["y"], name="up", pads=[0, 0, 1, 1])],
+                       [weight], [value("x", [1, 1, 2, 2])], [value("y", [1, 1, 3, 3])])
+        policy = {"int8_mode": "static", "default": "int8", "fallback": ["fp16", "fp32"]}
+        config = {"schema_version": 2, "precision_policy": policy}
+        node, = plan_model(source, config)["nodes"]
+        self.assertEqual((node["precision"], node["fallback_from"]), ("fp16", "int8"))
+        policy["rules"] = [{"id": "forced", "match": {"name": "up"}, "use": "int8"}]
+        with self.assertRaisesRegex(ValueError, "uniform explicit padding"):
+            plan_model(source, config)
+
+    def test_runtime_gemm_bias_stays_floating(self):
+        source = model([helper.make_node("Gemm", ["x", "w", "b"], ["y"], name="gemm")],
+                       [numpy_helper.from_array(np.eye(2, dtype=np.float32), "w")],
+                       [value("x"), value("b")], [value("y")])
+        cfg = self.config()
+        params = cfg["calibration_parameters"]["input_parameters"]
+        params.append(dict(params[0], input_name="b"))
+        result = convert_static_regions(source, [[0]], {0: {"bias": {"dtype": "fp32"}}}, cfg)
+        gemm = next(n for n in result.graph.node if n.op_type == "Gemm")
+        self.assertEqual(gemm.input[2], "b")
+        self.assertNotEqual(gemm.input[0], "x")
+        np.testing.assert_allclose(infer(result, x=self.samples, b=self.samples)[0], 2 * self.samples,
+                                   rtol=0, atol=.04)
+        with self.assertRaisesRegex(ValueError, "constant"):
+            convert_static_regions(source, [[0]], {0: {"bias": {"dtype": "int32"}}}, cfg)
 
     def test_convolution_transpose_uses_a_real_per_channel_weight_and_integer_bias(self):
         shape = [1, 2, 1, 2]

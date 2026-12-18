@@ -20,7 +20,8 @@ def _positive(value, name):
     return value
 
 
-def search_block(options, evaluate, *, locked=(), pairwise=(), max_rounds=1, max_trials=32, max_time_s=None):
+def search_block(options, evaluate, *, locked=(), pairwise=(), max_rounds=1, max_trials=32, max_time_s=None,
+                 on_trial_start=None):
     """Try one coordinate or requested pair at a time. Index zero always defines the baseline."""
     start = monotonic()
     _positive(max_trials, "max_trials")
@@ -48,6 +49,8 @@ def search_block(options, evaluate, *, locked=(), pairwise=(), max_rounds=1, max
         return {k: options[k][i] for k, i in zip(options, key)}
 
     def record(key):
+        if on_trial_start is not None:
+            on_trial_start()
         report = evaluate(params(key))
         if not math.isfinite(report["nmse"]):
             raise ValueError("Non-finite trial loss")
@@ -79,10 +82,10 @@ def search_block(options, evaluate, *, locked=(), pairwise=(), max_rounds=1, max
                 if len(cache) >= max_trials:
                     return result("max_trials")
                 record(trial)
-                if overdue():
-                    return result("max_time_s")
                 if cache[trial]["nmse"] < cache[best]["nmse"]:
                     best = trial
+                if overdue():
+                    return result("max_time_s")
         if best == initial:
             return result("no_improvement")
     return result("max_rounds")
@@ -133,7 +136,7 @@ def _fit_options(root, request, domains, model):
     return {d: c.parameters() for d, c in collectors.items()}
 
 
-def run_search(request, *, base_dir=None):
+def run_search(request, *, base_dir=None, on_trial_start=None):
     """Search one saved Tensor or a local ONNX graph, without acquiring a validation set."""
     validate_request(request, ("selection", "model", "calibration", "tuning", "domains", "activation", "parameters",
                                "algorithm", "pairwise", "objective", "max_rounds", "max_trials", "max_time_s",
@@ -184,5 +187,5 @@ def run_search(request, *, base_dir=None):
             return output_loss(reference, (run(quantized, {**batch, **extra}) for batch in tuning))
 
     kwargs = {k: request[k] for k in ("pairwise", "locked", "max_trials", "max_rounds", "max_time_s") if k in request}
-    report = search_block(options, evaluate, **kwargs)
+    report = search_block(options, evaluate, on_trial_start=on_trial_start, **kwargs)
     return {**report, "selection": scope, "block_id": request.get("block_id"), "tuning_batches": len(tuning)}
