@@ -20,6 +20,8 @@ XSlim 是一款离线量化（PTQ）工具，可将 ONNX 模型转换为针对 S
 
 ## 2.2.0
 
+用浏览器打开本地源码中的 [XSlim 与 Agent 模式交互指南](../docs/index_zh.html)，可查看使用方法、工作原理和验收流程。
+
 - [工作区与复现](agent_workflow_zh.md)
 - [静态子图](static_region_zh.md)
 - [校准与归因](calibration_v2_zh.md)

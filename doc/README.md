@@ -20,6 +20,8 @@ For a quick introduction, see the [project README](../README.md).
 
 ## 2.2.0
 
+Open [the interactive guide to XSlim and Agent Mode](../docs/index.html) in a browser from your local checkout.
+
 - [Workspaces and replay](agent_workflow.md)
 - [Static regions](static_region.md)
 - [Calibration and attribution](calibration_v2.md)

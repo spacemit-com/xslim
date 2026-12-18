@@ -63,6 +63,8 @@ python -m build
 
 ## Agent mode
 
+Open [the interactive XSlim and Agent Mode guide](docs/index.html) in a browser from a local checkout. Choose a host, copy a goal template and explore how the agent selects precision.
+
 In the 2.2.0 development build, you can give **dsh, Codex or Claude Code** accuracy and performance targets, a device and a time budget. The agent uses the shared `xslim-tune` skill to choose candidates and adjust sensitive layers based on measurements. The XSlim CLI converts and evaluates models and saves the files needed for replay.
 
 ### Enable the skill in a model project

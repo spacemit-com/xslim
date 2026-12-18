@@ -4,5 +4,6 @@ include README_zh.md
 include VERSION_NUMBER
 include requirements.txt
 graft doc
+graft docs
 graft samples
 graft plugins

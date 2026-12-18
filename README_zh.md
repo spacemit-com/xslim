@@ -63,6 +63,8 @@ python -m build
 
 ## Agent 模式
 
+用浏览器打开本地源码中的 [XSlim 与 Agent 模式交互指南](docs/index_zh.html)，可切换宿主查看安装命令、复制目标模板，并了解 Agent 如何选择精度。
+
 从 2.2.0 开发版开始，你可以在 **dsh、Codex 或 Claude Code** 中用自然语言给出精度和性能要求、目标设备与时间预算。Agent 通过共享技能 `xslim-tune` 选择量化方案，根据实测结果调整敏感层。XSlim CLI 负责转换、评测并保存复现所需的文件。
 
 ### 在模型工程中启用
