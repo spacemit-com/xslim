@@ -29,6 +29,7 @@ def infer(graph, **feeds):
     onnx.checker.check_model(graph, full_check=True)
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = 1
+    opts.add_session_config_entry("session.x64quantprecision", "1")
     session = ort.InferenceSession(graph.SerializeToString(), opts, providers=["CPUExecutionProvider"])
     return session.run(None, feeds)
 

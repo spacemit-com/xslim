@@ -107,7 +107,9 @@ class TestPrecisionV2(unittest.TestCase):
             self.assertEqual(ops.count("MatMul"), 1)
             self.assertGreaterEqual(ops.count("Cast"), 2)
             self.assertEqual({w.name: w.data_type for w in result.graph.initializer}["w"], T.FLOAT)
-            ort_session = ort.InferenceSession(str(out), providers=["CPUExecutionProvider"])
+            opts = ort.SessionOptions()
+            opts.add_session_config_entry("session.x64quantprecision", "1")
+            ort_session = ort.InferenceSession(str(out), opts, providers=["CPUExecutionProvider"])
             x = np.array([[-2, .5], [3, 4]], dtype=np.float32)
             w = numpy_helper.to_array(m.graph.initializer[0])
             np.testing.assert_allclose(ort_session.run(None, {"x": x})[0], np.maximum(x @ w, 0) @ w,
