@@ -5,7 +5,11 @@ argument-hint: "<量化行为或接口需求>"
 
 对「$@」执行 XSlim 量化流程开发。
 委派机制见 `.agents/shared/delegation.md`；run 目录、产物命名与收尾见 `.agents/shared/run.md`。
+证据分级、环境身份与脱敏见 `.agents/shared/evidence.md`。
 本次 run 目录：`.agents/workspace/quant-<slug>-<yyyymmdd>/`（`<slug>` 为改动的简短英文标识）。
+
+先核对 `.agents/shared/risk.md` 与 `.agents/skills/experience-management/SKILL.md`。
+已有经确认的设计可直接沿其范围迭代。用户限制不提交时，本次只交接验证结果，不暂存或提交。
 
 ## Phase 0: 复杂度分级
 - conversational（问配置/精度策略/转换原理）：直接回答，引用 `doc/` 与源码。

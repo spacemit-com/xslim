@@ -1,0 +1,15 @@
+{
+  "schema_version": 2,
+  "model_parameters": {
+    "onnx_model": "model.onnx",
+    "working_dir": "run",
+    "output_prefix": "candidate"
+  },
+  "precision_policy": {
+    "int8_mode": "none",
+    "default": "fp16",
+    "fallback": [
+      "fp32"
+    ]
+  }
+}

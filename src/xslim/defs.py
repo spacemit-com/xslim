@@ -2,6 +2,7 @@
 # Copyright (c) 2023 SpacemiT. All rights reserved.
 import logging
 import os
+from pathlib import Path as _Path
 from enum import Enum
 from typing import Optional
 
@@ -13,15 +14,11 @@ from .logger import (xslim_debug, xslim_error, xslim_info, xslim_trace,
 
 def _get_version():
     # Prefer the version from the local source tree (VERSION_NUMBER) when available.
-    try:
-        version_file = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            'VERSION_NUMBER'
-        )
-        with open(version_file, encoding='utf-8') as f:
-            return f.read().strip()
-    except (FileNotFoundError, OSError):
-        pass
+    module = _Path(__file__).resolve()
+    if module.parents[1].name == "src":
+        version_file = module.parents[2] / "VERSION_NUMBER"
+        if version_file.is_file():
+            return version_file.read_text(encoding="utf-8").strip()
     # Fall back to the installed package metadata when VERSION_NUMBER is not present.
     try:
         from importlib.metadata import version, PackageNotFoundError

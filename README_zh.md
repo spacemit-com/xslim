@@ -12,6 +12,7 @@
 
 - [特性](#特性)
 - [安装](#安装)
+- [Agent 模式](#agent-模式)
 - [快速开始](#快速开始)
 - [文档](#文档)
 - [示例](#示例)
@@ -21,6 +22,7 @@
 
 ## 特性
 
+- [**Agent 模式**](#agent-模式)支持在 dsh、Codex 和 Claude Code 中按精度、时延和预算约束调优，并可独立复现交付模型
 - **INT8 / FP16 / 动态量化** — 多种精度级别满足不同部署场景
 - **JSON 驱动配置** — 简洁的声明式量化设定
 - **Python API 与命令行** — 可作为库调用或通过命令行使用
@@ -59,9 +61,51 @@ python -m pip install --upgrade build
 python -m build
 ```
 
+## Agent 模式
+
+从 2.2.0 开发版开始，你可以在 **dsh、Codex 或 Claude Code** 中用自然语言给出精度和性能要求、目标设备与时间预算。Agent 通过共享技能 `xslim-tune` 选择量化方案，根据实测结果调整敏感层。XSlim CLI 负责转换、评测并保存复现所需的文件。
+
+### 在模型工程中启用
+
+从包含 `plugins/` 的 XSlim 源码根目录运行以下命令。将 `PROJECT` 改为已有的模型工程目录。
+
+```bash
+PROJECT=../my-model
+python -m pip install .
+xslim capabilities --json
+python plugins/install.py --host codex --project "$PROJECT"
+```
+
+将 `codex` 替换为 `dsh`、`claude` 或 `all` 可选择其他宿主。安装器只把技能复制到目标工程。请在该工程中重新打开会话，并确认宿主能通过 `PATH` 找到 `xslim`。原生插件安装和技能发现问题见[插件指南](plugins/README_zh.md)。
+
+### 给 Agent 一个量化目标
+
+准备浮点 ONNX、真实样本和部署时的预处理方式。有标签时一并提供标签与评测规则。下面是一个分类任务的示例请求。
+
+> 请用 `xslim-tune` 优化 `model.onnx`。`data/` 中有预处理后的校准集、调优集、独立验证集和分类标签。目标是 K3 上的 SpacemiT EP ORT Default，4 线程。相对 FP32 的 Top-1 下降最多 0.5 个百分点，P95 延迟不超过 25 ms。请在 1 小时内尽量降低 P50 延迟，列出各方案的精度、时延和模型大小，交付达标模型和复现命令。
+
+- Agent 分别评测静态 INT8、动态 INT8 和浮点方案。每个 INT8 方案都可混合 FP16 和 FP32。静态 INT8 需要校准数据。
+- 可以参考[分类目标](samples/v2/goal-task.json)、[数值一致性目标](samples/v2/goal-numeric.json)或 [COCO 检测目标](samples/v2/goal-coco.json)准备数据。COCO 评测需安装 `python -m pip install ".[coco]"`，详见[样本准备](samples/README_zh.md)。
+- 优先用业务指标验收。缺少业务评测条件时，可在真实输入上比较候选模型与 FP32 的输出，报告会注明“业务精度未验证”。
+- 板端验收需在目标机上通过 `--ep-lib` 指定匹配的 EP 库。仅有主机测量结果时，板端性能仍待验证。只有 `delivered` 表示整体验收通过。
+
+### 查看进度与复现
+
+在模型工程中用 `status` 查看工作区 `run` 的进度，用 `compare` 对比候选方案。验收并导出到 `delivery` 后，保留原始 ONNX、清单及其引用的冻结文件，即可用 `replay` 脱离 Agent 重建模型。
+
+```bash
+xslim status --workspace run --json
+xslim compare --workspace run --json
+xslim replay --manifest delivery/manifest.json -i model.onnx -o rebuilt.onnx --json
+```
+
+详见[工作区、验收和交付流程](doc/agent_workflow_zh.md)及[结构配方和离线知识库](doc/knowledge_zh.md)。保密项目可在启动宿主前设置 `XSLIM_KNOWLEDGE_MODE=isolated`，关闭跨任务本地知识复用。
+
 ## 快速开始
 
 ### Python API
+
+使用 `xslim.inspect_model(source)` 查看模型结构，用 `xslim.plan_model(source, config)` 预览精度计划。`xslim.quantize_onnx_model` 同时支持旧配置和 [v2 精度策略](doc/configuration_zh.md)。
 
 ```python
 import xslim

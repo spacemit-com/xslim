@@ -1,0 +1,90 @@
+{
+  "schema_version": 2,
+  "model_parameters": {
+    "onnx_model": "model.onnx",
+    "working_dir": "run",
+    "output_prefix": "candidate"
+  },
+  "calibration_parameters": {
+    "calibration_step": 128,
+    "calibration_batch_size": 1,
+    "calibration_device": "cpu",
+    "input_parameters": [
+      {
+        "input_name": "images",
+        "file_type": "npy",
+        "dtype": "float32",
+        "data_list_path": "data/calibration.txt"
+      }
+    ]
+  },
+  "precision_policy": {
+    "int8_mode": "static",
+    "default": "fp16",
+    "fallback": [
+      "fp32"
+    ],
+    "profiles": {
+      "conv_auto": {
+        "mode": "int8",
+        "weight": {
+          "dtype": "int8",
+          "symmetric": true,
+          "granularity": "per_channel"
+        },
+        "activation": {
+          "dtype": "int8",
+          "granularity": "per_tensor",
+          "symmetric": false,
+          "calibration": "auto",
+          "selection": "tensor",
+          "candidates": [
+            {
+              "method": "minmax"
+            },
+            {
+              "method": "kl"
+            },
+            {
+              "method": "mse"
+            },
+            {
+              "method": "percentile",
+              "value": 0.9999
+            }
+          ]
+        },
+        "bias": {
+          "dtype": "fp32"
+        }
+      }
+    },
+    "rules": [
+      {
+        "id": "features",
+        "match": {
+          "op_type": "Conv",
+          "name_glob": "features/*"
+        },
+        "use": "conv_auto",
+        "allowed": [
+          "int8",
+          "fp16",
+          "fp32"
+        ]
+      },
+      {
+        "id": "head",
+        "match": {
+          "name": "head/logits"
+        },
+        "use": "fp32",
+        "locked": true
+      }
+    ]
+  },
+  "quantization_parameters": {
+    "finetune_level": 1,
+    "analysis_enable": true
+  }
+}

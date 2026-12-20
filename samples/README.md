@@ -48,3 +48,18 @@ xslim.quantize_onnx_model("resnet18.json")
 
 - Static INT8 examples expect floating-point ONNX inputs. If a model already contains `QuantizeLinear` or `DequantizeLinear`, use the original floating-point export instead.
 - XSlim 2.1.0 improves compatibility with modern ONNX exports, including opset-24 `Pad`, scalar reduce tensors, axes-input reduce operators, additional comparison/logical operators, and common activation/unary operators.
+
+## V2 examples
+
+The float, dynamic and static JSON files in [v2](v2/) describe separate candidates. Adapt the model, node selectors, inputs, lists and thresholds. goal-task uses labeled classification, and goal-numeric checks output agreement. Supply your own model and inputs. See the [workflow](../doc/agent_workflow.md).
+
+## Prepare detection inputs
+
+Run from the checkout root with an annotated COCO subset and a new output directory.
+
+```bash
+python -m pip install ".[coco]"
+python samples/v2/prepare_coco.py --images "$IMAGES" --annotations "$ANNOTATIONS" --output data --calibration 32 --tuning 68 --side 640 --seed 220
+```
+
+Copy [goal-coco.json](v2/goal-coco.json) next to data, then set the real model and inputs.annotations. The script emits NPY files, split lists and letterbox.json. Original annotations remain in place. With 500 images the example reserves 400 for validation. Check class coverage and sample provenance.

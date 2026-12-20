@@ -1,9 +1,7 @@
 """Regression tests for the local onnxslim wrapper."""
 
-import importlib.util
 import os
 import sys
-import types
 import unittest
 from unittest import mock
 
@@ -13,69 +11,17 @@ import onnxslim.third_party.onnx_graphsurgeon as osg
 from onnx import TensorProto, helper, numpy_helper
 from onnxconverter_common import float16 as convert_float_to_float16
 
+PACKAGE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
+if PACKAGE_ROOT not in sys.path:
+    sys.path.insert(0, PACKAGE_ROOT)
+
+# Keep the real package and its resource loader available to later tests.
+import xslim.onnx_graph_helper as onnx_graph_helper_module
+import xslim.onnxslim_pass as onnxslim_pass_module
+import xslim.onnxslim_pass.yolo_decode as yolo_decode_module
+
 FLOAT32_MIN = np.finfo(np.float32).min
 FLOAT32_MAX = np.finfo(np.float32).max
-
-
-def _load_onnxslim_pass_module():
-    repo_root = os.path.join(os.path.dirname(__file__), "..", "src", "xslim")
-
-    package = types.ModuleType("xslim")
-    package.__path__ = [repo_root]
-    sys.modules["xslim"] = package
-
-    logger_spec = importlib.util.spec_from_file_location(
-        "xslim.logger", os.path.join(repo_root, "logger.py")
-    )
-    logger_module = importlib.util.module_from_spec(logger_spec)
-    sys.modules["xslim.logger"] = logger_module
-    logger_spec.loader.exec_module(logger_module)
-
-    onnxslim_pass_spec = importlib.util.spec_from_file_location(
-        "xslim.onnxslim_pass",
-        os.path.join(repo_root, "onnxslim_pass", "__init__.py"),
-        submodule_search_locations=[os.path.join(repo_root, "onnxslim_pass")],
-    )
-    onnxslim_pass_module = importlib.util.module_from_spec(onnxslim_pass_spec)
-    sys.modules["xslim.onnxslim_pass"] = onnxslim_pass_module
-    onnxslim_pass_spec.loader.exec_module(onnxslim_pass_module)
-    return onnxslim_pass_module
-
-
-def _load_onnx_graph_helper_module():
-    repo_root = os.path.join(os.path.dirname(__file__), "..", "src", "xslim")
-
-    package = types.ModuleType("xslim")
-    package.__path__ = [repo_root]
-    sys.modules["xslim"] = package
-
-    logger_spec = importlib.util.spec_from_file_location(
-        "xslim.logger", os.path.join(repo_root, "logger.py")
-    )
-    logger_module = importlib.util.module_from_spec(logger_spec)
-    sys.modules["xslim.logger"] = logger_module
-    logger_spec.loader.exec_module(logger_module)
-
-    defs_spec = importlib.util.spec_from_file_location(
-        "xslim.defs", os.path.join(repo_root, "defs.py")
-    )
-    defs_module = importlib.util.module_from_spec(defs_spec)
-    sys.modules["xslim.defs"] = defs_module
-    defs_spec.loader.exec_module(defs_module)
-
-    onnxslim_pass_module = _load_onnxslim_pass_module()
-    sys.modules["xslim.onnxslim_pass"] = onnxslim_pass_module
-
-    onnx_graph_helper_spec = importlib.util.spec_from_file_location(
-        "xslim.onnx_graph_helper",
-        os.path.join(repo_root, "onnx_graph_helper.py"),
-    )
-    onnx_graph_helper_module = importlib.util.module_from_spec(
-        onnx_graph_helper_spec
-    )
-    sys.modules["xslim.onnx_graph_helper"] = onnx_graph_helper_module
-    onnx_graph_helper_spec.loader.exec_module(onnx_graph_helper_module)
-    return onnx_graph_helper_module
 
 
 class TestOnnxSlimPass(unittest.TestCase):
@@ -1218,7 +1164,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         return onnx.shape_inference.infer_shapes(model)
 
     def test_infer_onnx_model_restores_shape_info_for_float16_model(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_add_model()
         model = convert_float_to_float16.convert_float_to_float16(
             model, keep_io_types=True, disable_shape_infer=False
@@ -1238,7 +1183,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         )
 
     def test_optimize_onnx_model_skips_fusion_gemm(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_add_model()
 
         with mock.patch.object(
@@ -1254,7 +1198,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         )
 
     def test_optimize_onnx_model_fuses_pad_average_pool(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_pad_pool_model("AveragePool")
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1279,7 +1222,6 @@ class TestOnnxSlimPass(unittest.TestCase):
     def test_optimize_onnx_model_fuses_pad_max_pool_with_neg_inf_padding(
         self,
     ):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_pad_pool_model("MaxPool", pad_value=float("-inf"))
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1300,7 +1242,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         self.assertEqual(list(attrs["pads"]), [1, 1, 1, 1])
 
     def test_optimize_onnx_model_keeps_zero_pad_before_max_pool(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_pad_pool_model("MaxPool")
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1315,7 +1256,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         )
 
     def test_optimize_onnx_model_fuses_layernorm_with_axes_input(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_layernorm_pattern_model_with_axes_input()
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1339,7 +1279,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         self.assertEqual(layernorm_node.domain, "")
 
     def test_optimize_onnx_model_fuses_layernorm_mul_square_pattern(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_layernorm_mul_square_pattern_model()
 
         # Reference output before fusion.
@@ -1383,7 +1322,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         np.testing.assert_allclose(out, ref, rtol=1e-4, atol=1e-5)
 
     def test_optimize_onnx_model_fuses_layernorm_pow_channel_pattern(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_layernorm_pow_channel_pattern_model()
 
         # Reference output before fusion.
@@ -1429,7 +1367,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         np.testing.assert_allclose(out, ref, rtol=1e-4, atol=1e-5)
 
     def test_optimize_onnx_model_fuses_rmsnorm_with_axes_input(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_rmsnorm_pattern_model_with_axes_input()
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1453,7 +1390,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         self.assertEqual(rmsnorm_node.domain, "")
 
     def test_optimize_onnx_model_fuses_reciprocal_div_mul(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_reciprocal_div_mul_pattern_model()
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1472,7 +1408,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         self.assertEqual(div_node.domain, "")
 
     def test_optimize_onnx_model_fuses_yolo_decode_pattern(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_yolo_decode_pattern_model()
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1527,7 +1462,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         onnx.checker.check_model(optimized_model)
 
     def test_optimize_onnx_model_fuses_yolo_decode_split_pattern(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_yolo_decode_split_pattern_model()
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1567,7 +1501,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         onnx.checker.check_model(optimized_model)
 
     def test_optimize_onnx_model_fuses_matmul_qkv_split_pattern(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_matmul_qkv_split_pattern_model()
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1634,7 +1567,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         )
 
     def test_optimize_onnx_model_fuses_matmul_reshape_transpose_split_squeeze_qkv_pattern(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_matmul_reshape_transpose_split_squeeze_qkv_pattern_model()
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1719,7 +1651,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         self.assertEqual(transpose_attrs, [{"perm": [0, 2, 1, 3]}] * 3)
 
     def test_optimize_onnx_model_fuses_sibling_slices_to_split(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_slice_sibling_split_consumer_model()
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1765,7 +1696,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         )
 
     def test_optimize_onnx_model_fuses_sibling_slices_to_split_with_steps(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_slice_sibling_split_consumer_model(with_steps=True)
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1810,7 +1740,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         )
 
     def test_optimize_onnx_model_keeps_non_partitioned_sibling_slices(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_slice_sibling_non_split_pattern_model()
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1825,7 +1754,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         )
 
     def test_optimize_onnx_model_rewrites_single_live_output_split_to_slice(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_single_consumer_split_model()
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1856,7 +1784,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         self.assertEqual(initializers[slice_node.input[4]], [1])
 
     def test_optimize_onnx_model_keeps_multi_consumer_split(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_multi_consumer_split_model()
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -1870,9 +1797,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         )
 
     def test_build_yolo_decode_function_uses_dynamic_bbox_reshape_shape(self):
-        _load_onnxslim_pass_module()
-        yolo_decode_module = sys.modules["xslim.onnxslim_pass.yolo_decode"]
-
         function_proto = yolo_decode_module.build_yolo_decode_function()
         nodes_by_name = {node.name: node for node in function_proto.node}
 
@@ -2023,7 +1947,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         self.assertEqual(output_concat_attrs["axis"], 1)
 
     def test_merge_onnx_model_reuses_existing_named_tensors(self):
-        onnx_graph_helper_module = _load_onnx_graph_helper_module()
         model = self._build_add_model()
 
         truncated_model, truncate_left_graph, truncate_vars = (
@@ -2060,7 +1983,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         onnx.checker.check_model(merged_model)
 
     def test_format_onnx_model_fills_missing_conv_kernel_shape(self):
-        onnx_graph_helper_module = _load_onnx_graph_helper_module()
         model = self._build_conv_model_without_kernel_shape("Conv")
 
         with mock.patch.object(
@@ -2084,7 +2006,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         self.assertEqual(list(attrs["kernel_shape"]), [3, 3])
 
     def test_format_onnx_model_fills_missing_convtranspose_kernel_shape(self):
-        onnx_graph_helper_module = _load_onnx_graph_helper_module()
         model = self._build_conv_model_without_kernel_shape("ConvTranspose")
 
         with mock.patch.object(
@@ -2108,7 +2029,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         self.assertEqual(list(attrs["kernel_shape"]), [3, 3])
 
     def test_format_onnx_model_renames_duplicated_node_names(self):
-        onnx_graph_helper_module = _load_onnx_graph_helper_module()
         model = self._build_model_with_duplicate_node_names()
 
         with mock.patch.object(
@@ -2131,7 +2051,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         self.assertRegex(node_names[1], r"^Reshape_49_\d+$")
 
     def test_format_onnx_model_normalizes_conv_spatial_attrs(self):
-        onnx_graph_helper_module = _load_onnx_graph_helper_module()
         model = self._build_conv_model_with_bad_spatial_attrs()
 
         with mock.patch.object(
@@ -2159,7 +2078,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         self.assertEqual(list(attrs["pads"]), [0, 0])
 
     def test_format_onnx_model_materializes_omitted_clip_bounds(self):
-        onnx_graph_helper_module = _load_onnx_graph_helper_module()
         model = self._build_clip_model(["x"])
 
         with mock.patch.object(
@@ -2183,7 +2101,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         onnx.checker.check_model(formatted_model)
 
     def test_format_onnx_model_materializes_empty_clip_bounds(self):
-        onnx_graph_helper_module = _load_onnx_graph_helper_module()
         empty_min = helper.make_tensor("empty_min", TensorProto.FLOAT, [0], [])
         empty_max = helper.make_tensor("empty_max", TensorProto.FLOAT, [0], [])
         model = self._build_clip_model(["x", "empty_min", "empty_max"], [empty_min, empty_max])
@@ -2211,7 +2128,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         onnx.checker.check_model(formatted_model)
 
     def test_format_onnx_model_materializes_empty_clip_optional_input_name(self):
-        onnx_graph_helper_module = _load_onnx_graph_helper_module()
         clip_max = helper.make_tensor("clip_max", TensorProto.FLOAT, [], [6.0])
         model = self._build_clip_model(["x", "", "clip_max"], [clip_max])
 
@@ -2238,7 +2154,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         onnx.checker.check_model(formatted_model)
 
     def test_format_onnx_model_materializes_integer_clip_optional_bounds(self):
-        onnx_graph_helper_module = _load_onnx_graph_helper_module()
         model = self._build_clip_model(["x", "", ""], data_type=TensorProto.INT64)
 
         with mock.patch.object(
@@ -2373,7 +2288,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         return onnx.shape_inference.infer_shapes(model)
 
     def test_optimize_onnx_model_fuses_window_partition_pattern(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_window_partition_pattern_model()
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)
@@ -2391,7 +2305,6 @@ class TestOnnxSlimPass(unittest.TestCase):
         )
 
     def test_optimize_onnx_model_fuses_window_reverse_pattern(self):
-        onnxslim_pass_module = _load_onnxslim_pass_module()
         model = self._build_window_reverse_pattern_model()
 
         optimized_model = onnxslim_pass_module.optimize_onnx_model(model)

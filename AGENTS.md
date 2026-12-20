@@ -9,6 +9,16 @@ Bias: caution over speed on non-trivial work. Use judgment on trivial tasks.
 Follow [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow, branch
 naming, PR title format, code style and verification requirements.
 
+## Start here
+
+Identify the requested outcome, permitted changes and an observable finish condition.
+Use a single primary prompt for a structured task. Apply the user's read-only,
+review-only or no-commit instruction to the whole run including delegated work.
+Record evidence using `.agents/shared/evidence.md` and keep local scratch separate
+from product runtime state. Resolve overlapping changes before granting write access.
+The repository harness owns development and verification. Installed model tuning
+plugins use the public CLI and do not need this source tree.
+
 ## Rule 1 - Think Before Coding
 State assumptions explicitly. If uncertain, ask rather than guess.
 Present multiple interpretations when ambiguity exists.
@@ -180,6 +190,23 @@ documentation is bilingual per Rule 3.
 This repo ships an agent harness under `.agents/` (committed). It is an evolving
 system; extend it after observing real task failures, not speculatively.
 
+### Routing by outcome
+
+| Outcome | Primary entry |
+|---|---|
+| Explain a known interface | Read the relevant module, documentation and skill |
+| Review changes | `.agents/prompts/code-review.md` with pinned commits and separate local changes |
+| Diagnose accuracy or tune a model | `.agents/prompts/accuracy-tuning.md` |
+| Fix a graph rewrite or add a fusion | `.agents/prompts/onnx-pass-dev.md` |
+| Change quantization, planning, conversion or the CLI | `.agents/prompts/quantizer-dev.md` |
+| Investigate a failure or a model performance change | `.agents/prompts/investigation.md` |
+| Reuse an observation or review a recipe | `.agents/skills/experience-management/SKILL.md` |
+
+Load `.agents/shared/risk.md` for new public behavior or changes to existing results.
+Consult experience when a specific symptom or mechanism can change an experiment.
+Use the scope and approval already given by the user. An accepted design can be
+implemented iteratively within its approved scope.
+
 ### Test scope
 Scope every test run to the change, not to the repository.
 
@@ -224,6 +251,7 @@ use that pair directly.
 No runtime in this repo auto-discovers `.agents/skills/`; read
 `<name>/SKILL.md` directly.
 
+- `experience-management` — retrieve, verify and maintain transferable evidence and recipes.
 - `build-verify` — environment setup, targeted `unittest` runs, `ruff`, packaging
   smoke tests and the pre-commit gate (Rule 10).
 - `onnx-pass-dev` — how to add or change an ONNX pass in this repo: pattern
@@ -244,7 +272,7 @@ behavior, config or CLI; `/accuracy-tuning <model or issue>` — evidence-based
 accuracy diagnosis and tuning; `/code-review <scope>` — evidence-based review of a
 change.
 
-### Routing
+### References by capability
 
 - Build, test, style or packaging question: `.agents/skills/build-verify/SKILL.md`.
 - Adding/changing an ONNX fusion or graph pass: `.agents/prompts/onnx-pass-dev.md`

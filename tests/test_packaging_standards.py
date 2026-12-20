@@ -56,7 +56,8 @@ class TestPackagingStandards(unittest.TestCase):
 
         self.assertIn('include README.md', manifest_text)
         self.assertIn('include README_zh.md', manifest_text)
-        self.assertIn('graft doc', manifest_text)
+        self.assertIn('graft doc', manifest_text.splitlines())
+        self.assertNotIn('graft docs', manifest_text.splitlines())
         self.assertIn('graft samples', manifest_text)
 
     def test_readmes_document_standard_install_and_cli(self):

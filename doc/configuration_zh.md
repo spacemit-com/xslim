@@ -2,7 +2,7 @@
 
 中文 | [English](configuration.md)
 
-XSlim 通过 JSON 配置文件驱动，包含三个顶层字段。除特殊标注外，所有字段均为**可选**。
+旧版 JSON 配置包含三个顶层字段。新精度策略见文末 v2 配置。除特殊标注外，所有字段均为**可选**。
 
 ## 顶层结构
 
@@ -300,3 +300,27 @@ XSlim 2.1.0 扩展了分析与校准阶段使用的 ONNX 执行器和量化 sock
     }
 }
 ```
+
+## 2.2.0 开发版的 v2 配置
+
+新配置在顶层声明 `schema_version: 2` 与 `precision_policy`。可从 [JSON Schema](../src/xslim/precision-policy.schema.json) 查看策略字段。完整转换配置只接受这两个键和 `model_parameters`、`calibration_parameters`、`quantization_parameters`。不混用旧版 `precision_level`、`custom_setting`、`truncate_var_names` 和忽略列表。迁移时请核对旧版的局部 level 3，其语义是让可调整项保留浮点，不能直接映射为动态 INT8。
+
+| 字段 | 约定 |
+|---|---|
+| `model_parameters` | `onnx_model`、`working_dir`、`output_prefix` 和可选的 `opset`。文件配置的相对路径按配置所在目录解析。v2 在原始图上绑定规则，使用独立的图改写路径 |
+| `precision_policy.int8_mode` | `static` 或 `dynamic` 均可混合 `fp16` 和 `fp32`。`none` 只允许浮点。单个模型不混用两种 INT8 路线 |
+| `default`、`fallback` | 默认策略必填。仅当默认策略不适用时才按声明的次序尝试回退。显式指定不支持的精度时拒绝转换 |
+| `profiles` | 为 `mode: int8` 的参数组合命名。静态路线支持选定算子的权重、激活和 Bias 设置。动态路径只支持常量右输入二维 MatMul 的有符号对称权重，默认逐列，也可逐张量 |
+| `rules` | 每条规则需要唯一 `id`、`match` 与 `use`。`use` 为 `int8`、`fp16`、`fp32` 或 profile 名。`allowed` 取各命中集合的交集。`locked: true` 保护策略和显式参数 |
+| `calibration_parameters` | 仅静态路线可设 `source` 为 `reference`（默认）或 `progressive`。实际静态区域需要非空、可读取的真实输入列表。v2 也可用 `file_type: "npz"` 从同一份清单按名称读取已预处理的输入。详见[静态子图](static_region_zh.md) |
+| `quantization_parameters` | 静态 `finetune_level` 为 0–3。v2 的 `analysis_enable: true` 在报告中标记待分析，执行 `analyze` 时另给真实数据 |
+
+精确 `node_id` 或唯一 `name` 优先于 `subgraph`，然后是 `name_glob`、常量输入或属性条件，最后为 `op_type` 或 `op_types`。`subgraph` 使用 `from` 和 `to` 两组节点名，取两端之间有向路径的交集范围。通配符区分大小写，同一 match 下的条件同时满足。`constant_inputs` 是从 0 开始的位置，只认不可覆盖的 initializer。未知字段、空命中、同级策略冲突、违反锁和仅命中结构端口均报错。混合范围内的结构节点列入排除清单。节点 ID 与源图绑定，模型变化后请重新生成。
+
+使用 `xslim capabilities --json` 查看当前算子集合。v2 要求可载入内存且序列化大小低于 2 GB 的浮点源图。静态与动态路线最低 opset 13。转换 opset 若改变节点身份则拒绝。动态 U8×S8 MatMul 按 INT32 最坏累加范围限制 K ≤ 66311。嵌套图捕获、非标准域、双激活 MatMul 和不明类型不自动启用低精度。需要旧版大模型路径时仍可使用旧配置。
+
+另见[工作区、目标与复现](agent_workflow_zh.md)和[校准与归因](calibration_v2_zh.md)。
+
+`inspect` 对可用的常量卷积记录 `conv_weight_elements`。`plan` 的 `coverage` 含 `int8_nodes`、`int8_conv_weight_elements`、`conv_weight_elements` 和 `conv_weight_fraction`。最后一项分母为零时返回 null。静态或动态路线未选择任何 INT8 节点时状态为 `no_int8_target`，应按浮点回退报告。详见[卷积配方](knowledge_zh.md)。opset 升级新增的字面量 Constant 可转为 initializer，例如 Split 的长度输入，仍需验证原节点身份、域、顺序与输出。精确可表示且只供 FP16 使用的私有浮点标量常量可直接以 FP16 存储，公共或多精度共享的常量保留原类型。
+
+若 opset 升级导致模型的 FunctionProto 定义变化，转换会在写入前拒绝。对身份不变的图、节点、初始化权重与端口，保留说明文字和元数据。

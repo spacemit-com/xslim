@@ -1,19 +1,24 @@
-# XSlim Documentation
+# XSlim documentation
 
 [中文版](README_zh.md) | English
 
-Welcome to the XSlim documentation. This directory contains detailed guides for using XSlim.
+XSlim provides post-training quantization for floating-point ONNX models on SpacemiT hardware. Convert a model with a JSON policy through the Python API or CLI, or ask an agent to tune within accuracy, latency and budget constraints.
 
-## Contents
+## Start here
 
-- [Configuration Reference](configuration.md) – Full description of all JSON configuration fields
-- [Examples](examples.md) – Step-by-step examples for common quantization scenarios
-- [Accuracy Tuning Guide](accuracy_tuning.md) – How to tune quantization accuracy for static INT8, dynamic quantization, and FP16, including Graphwise Analysis interpretation
+- [Installation and quick start](../README.md) covers direct conversion, versions and compatibility. Existing 2.1.x configurations still work.
+- Follow the [2.2.0 development workflow](agent_workflow.md) from the first session through data preparation, workspaces, target checks, independent replay and troubleshooting.
 
-## Overview
+## Find a guide by task
 
-XSlim is a Post-Training Quantization (PTQ) tool that converts ONNX models into quantized forms optimized for SpacemiT hardware. It supports INT8, FP16, and dynamic quantization, all driven by a simple JSON configuration file.
+| Task | Reference |
+|---|---|
+| Enable the skill in dsh, Codex or Claude Code | [Installation and host discovery](../plugins/README.md) |
+| Set precision, locks and fallback order | [Configuration reference](configuration.md) · [Examples](examples.md) |
+| Prepare inputs, goals and precision policies | [Sample preparation](../samples/README.md) · [V2 samples](../samples/v2/) |
+| Partition static subgraphs and select boundary inputs | [Static regions and calibration data](static_region.md) |
+| Locate errors and screen calibration parameters | [Accuracy tuning](accuracy_tuning.md) · [Calibration and attribution](calibration_v2.md) |
+| Choose task or numerical acceptance and check device evidence | [Evaluation and target measurements](evaluator_v2.md) |
+| Match recipes, retain counterexamples and review shared contributions | [Recipes and local knowledge](knowledge.md) |
 
-The current documentation also covers 2.1.0 behavior for automatic YOLO decode fusion, ONNX Function preservation, expanded ONNX operator coverage, opset-24 `Pad`, scalar reduce tensors, axes-input reduce operators, and the static INT8 guard that rejects models already containing `QuantizeLinear` or `DequantizeLinear`.
-
-For a quick introduction, see the [project README](../README.md).
+The configuration reference also covers legacy precision levels, decode fusion, ONNX Function preservation, operator compatibility and protection against repeat quantization.
