@@ -7,7 +7,6 @@ XSlim provides post-training quantization for floating-point ONNX models on Spac
 ## Start here
 
 - [Installation and quick start](../README.md) covers direct conversion, versions and compatibility. Existing 2.1.x configurations still work.
-- Open [the interactive guide to XSlim and Agent Mode](../docs/index.html) in a browser from a local checkout. Select a host, compose a request, compare precision routes and follow the delivery steps.
 - Follow the [2.2.0 development workflow](agent_workflow.md) from the first session through data preparation, workspaces, target checks, independent replay and troubleshooting.
 
 ## Find a guide by task

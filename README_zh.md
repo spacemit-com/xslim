@@ -63,8 +63,6 @@ python -m build
 
 ## Agent 模式
 
-用浏览器打开本地源码中的 [XSlim 与 Agent 模式交互指南](docs/index_zh.html)，可以按项目约束生成提示词，切换静态 INT8、动态 INT8 与浮点路线，对照查看逐算子精度和配置。[完整工作流](doc/agent_workflow_zh.md)涵盖工程准备、数据要求、验收、复现和故障排查。
-
 从 2.2.0 开发版开始，你可以在 **dsh、Codex 或 Claude Code** 中用自然语言给出精度和性能要求、目标设备与时间预算。Agent 通过共享技能 `xslim-tune` 选择量化方案，根据实测结果调整敏感层。XSlim CLI 负责转换、评测并保存复现所需的文件。
 
 ### 在模型工程中启用

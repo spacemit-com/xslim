@@ -37,7 +37,7 @@ Prefer labeled task evaluation. Built-in evaluators cover classification Top-1 a
 
 ### Give the agent a goal
 
-Replace the brackets below or use the [interactive guide](../docs/index.html). Let the agent explore within budget while keeping the tolerances, target, splits and locks fixed.
+Replace the brackets below before sending the request. Let the agent explore within budget while keeping the tolerances, target, splits and locks fixed.
 
 > Use xslim-tune to optimize model.onnx with the preprocessing and separate lists in data/. Target [device, backend and threads]. Relative to FP32, require [task metric and tolerance] with P95 latency at most [limit] ms. Minimize P50 latency within [time budget]. Keep a floating-point control and evaluate eligible INT8 routes separately. Freeze the selection before using the independent validation set. Report trade-offs, missing evidence and unmet constraints. Export a passing model with replay files.
 
