@@ -110,7 +110,9 @@ class TestPrecisionV2(unittest.TestCase):
             opts = ort.SessionOptions()
             opts.add_session_config_entry("session.x64quantprecision", "1")
             ort_session = ort.InferenceSession(str(out), opts, providers=["CPUExecutionProvider"])
-            x = np.array([[-2, .5], [3, 4]], dtype=np.float32)
+            # Keep pairwise u8*s8 sums within int16 so ORT 1.24.3 AVX2 non-VNNI
+            # CPUs do not saturate when DynamicQuantizeMatMul omits b_zero_point.
+            x = np.array([[-2.0, 3.0], [1.0, -1.0]], dtype=np.float32)
             w = numpy_helper.to_array(m.graph.initializer[0])
             np.testing.assert_allclose(ort_session.run(None, {"x": x})[0], np.maximum(x @ w, 0) @ w,
                                        rtol=0.03, atol=0.05)
