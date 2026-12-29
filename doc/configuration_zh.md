@@ -404,3 +404,7 @@ Gemm 先执行 `transA` 再统计激活，`transB` 离线并入权重布局，�
 | `-o DIR` | 仅与 `--finalize` 配合使用。验收通过后导出到工作区外的新目录。 |
 
 自动生成的静态配置采用 `inputs.calibration`，CPU minmax，batch 为 1，最多 128 步，`finetune_level=0`。输入使用预处理好的 NPY，多输入使用带名称的 NPZ。自定义校准需显式传入策略。每次未命中缓存的转换扣一次完整转换预算。每个进入评测的候选扣一次本地或设备试验预算，精度未通过而跳过计时的也计入。为最终验收预留一次完整转换和一次设备试验。工作区内 `autotune.json` 保留给搜索报告。
+
+### 静态量化域传播
+
+`quantization_parameters.propagate_domains` 是可选布尔值，默认 `false`。仅扩展 V3 静态 INT8 策略可以启用。v2 和 `operator_set=v2` 配置不接受这个字段。启用后，符合条件的 ReLU、ReLU6 和残差输入复用激活量化域，详见[静态区域](static_region_zh.md)。开关参与计划与缓存身份计算。

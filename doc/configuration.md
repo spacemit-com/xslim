@@ -404,3 +404,7 @@ The command checks ONNX and opens an ORT session, then executes every supplied c
 | `-o DIR` | With `--finalize` only. Export a successful delivery to a new directory outside the workspace. |
 
 An automatically generated static seed uses `inputs.calibration`, CPU minmax, batch 1, at most 128 calibration steps and `finetune_level=0`. Use preprocessed NPY or named NPZ for multiple inputs. Supply an explicit policy to customize calibration. Each uncached conversion consumes one full conversion. Each attempted accuracy and timing pair consumes one local or device trial, even if accuracy fails before timing. Reserve one full conversion and one device trial for finalization. `autotune.json` is reserved for the workspace report.
+
+### Static domain propagation
+
+`quantization_parameters.propagate_domains` is an optional boolean, default `false`. Enable it only for extended v3 policies with static INT8 profiles. V2 and `operator_set=v2` reject this field. Eligible ReLU, ReLU6 and residual inputs reuse activation grids as described in [static regions](static_region.md). The setting participates in plan and cache identity.

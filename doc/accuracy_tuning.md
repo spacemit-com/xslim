@@ -509,3 +509,7 @@ Per-tensor DynamicQuantizeLinear assumes the signed activation span fits FP32. I
 ### AutoQuant
 
 [Automatic search](agent_workflow.md#autoquant) screens candidates on tuning inputs. It uses task metric drop from FP32 or worst NMSE with per-output checks. Consider sample resolution when specifying a limit. On 64 images, one changed Top-1 prediction can move the metric by 1.5625 percentage points. Keep inputs and timing settings fixed and reserve the holdout for acceptance. Without task labels, report task accuracy as unverified.
+
+### Check domain propagation
+
+Compare `propagate_domains` on tuning inputs with identical calibration samples, precision rules and EP sessions. Inspect coarse rounding before ReLU6 and requantization on skip connections. Cross-check `domain_propagation.actions` against the graph and record task accuracy, P50, P95 and CPU fallback separately. Reserve independent validation for acceptance.

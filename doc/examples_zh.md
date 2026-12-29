@@ -558,3 +558,22 @@ if result.get("selected"):
 else:
     print(result["state"], result.get("stop_reason"))
 ```
+
+### 对比激活量化域传播
+
+沿用 [V3 静态样例](../samples/v3/static.json) 的文件布局，预先准备模型和校准数据。两个产物保留同一套偏置与激活类型。用 `xslim validate -i after.onnx --ep-lib ./libonnxruntime_ep_spacemit.so --sample input.npy --cpu-fallback forbid` 核对 EP 分配，对 before.onnx 也执行相同检查。
+
+```python
+import json
+from pathlib import Path
+from xslim import onnx as xs
+
+folder = Path("samples/v3").resolve()
+cfg = json.loads((folder / "static.json").read_text())
+cfg["calibration_parameters"]["input_parameters"][0]["data_list_path"] = str(folder / "data/calibration.txt")
+cfg["quantization_parameters"]["analysis_enable"] = False
+for flag, name in [(False, "before"), (True, "after")]:
+    cfg["quantization_parameters"]["propagate_domains"] = flag
+    xs.quantize(folder / "model.onnx", cfg, name + ".onnx")
+print(json.loads(Path("after.report.json").read_text())["domain_propagation"])
+```

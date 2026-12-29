@@ -163,7 +163,14 @@ def read_config(config, *, opset=None):
     if "opset" in params:
         _int(params["opset"], "opset")
     q = cfg.get("quantization_parameters", {})
-    _fields(q, ("finetune_level", "analysis_enable"), "quantization_parameters")
+    fields = {"finetune_level", "analysis_enable"}
+    if version == 3 and params.get("operator_set") != "v2":
+        fields.add("propagate_domains")
+    _fields(q, fields, "quantization_parameters")
+    if type(q.get("propagate_domains", False)) is not bool:
+        raise ValueError("propagate_domains must be boolean")
+    if q.get("propagate_domains") and not static:
+        raise ValueError("propagate_domains requires static INT8")
     if "finetune_level" in q:
         _int(q["finetune_level"], "finetune_level", 0, 3)
         if not static:

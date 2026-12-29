@@ -558,3 +558,22 @@ if result.get("selected"):
 else:
     print(result["state"], result.get("stop_reason"))
 ```
+
+### Compare activation domain propagation
+
+Prepare a model and calibration data following the [v3 static example](../samples/v3/static.json). Keep bias and activation types fixed. Check placement with `xslim validate -i after.onnx --ep-lib ./libonnxruntime_ep_spacemit.so --sample input.npy --cpu-fallback forbid` and repeat for before.onnx.
+
+```python
+import json
+from pathlib import Path
+from xslim import onnx as xs
+
+folder = Path("samples/v3").resolve()
+cfg = json.loads((folder / "static.json").read_text())
+cfg["calibration_parameters"]["input_parameters"][0]["data_list_path"] = str(folder / "data/calibration.txt")
+cfg["quantization_parameters"]["analysis_enable"] = False
+for flag, name in [(False, "before"), (True, "after")]:
+    cfg["quantization_parameters"]["propagate_domains"] = flag
+    xs.quantize(folder / "model.onnx", cfg, name + ".onnx")
+print(json.loads(Path("after.report.json").read_text())["domain_propagation"])
+```

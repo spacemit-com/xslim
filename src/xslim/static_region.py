@@ -442,7 +442,8 @@ def _quantize_fragment(fragment, profiles, batches, settings, config, cache):
     return quantized, choices, {"cache": "miss", "cache_key": key}
 
 
-def convert_static_regions(model, regions, profiles, config, report=None, *, region_cache=None, all_profiles=None):
+def convert_static_regions(model, regions, profiles, config, report=None, *, region_cache=None, all_profiles=None,
+                           propagation=None):
     """Return a new model with static QDQ fragments in the original source order."""
     if not regions:
         return deepcopy(model)
@@ -551,13 +552,18 @@ def convert_static_regions(model, regions, profiles, config, report=None, *, reg
             by_name = all_profiles or {graph.node[i].name: spec for i, spec in profiles.items()}
             lower_domains(result.graph, native, by_name, _Names(result.graph))
         _reuse_boundaries(result.graph, reports, prefix, v3=True)
+        if propagation:
+            from .domain_propagation import propagate
+
+            actions = propagate(result.graph, propagation, {graph.node[i].name for i in profiles})
+            report["domain_propagation"]["actions"].extend(actions)
         _prune(result.graph, {w.name for w in weights})
     if report is not None:
         report["regions"] = reports
     return result
 
 
-def progressive_regions(model, groups, profiles, config, report, *, region_cache=None):
+def progressive_regions(model, groups, profiles, config, report, *, region_cache=None, propagation=None):
     """Calibrate against actual converted predecessors, including float islands and side branches."""
     mapping = {name: group for group, members in enumerate(groups) for name in members}
     # Contracted groups are a DAG. The first source node of a multi-input group
@@ -577,9 +583,9 @@ def progressive_regions(model, groups, profiles, config, report, *, region_cache
         indices = {n.name: i for i, n in enumerate(model.graph.node)}
         current = [indices[name] for name in names]
         selected = {indices[name]: profiles[name] for name in names}
-        local = {}
+        local = {"domain_propagation": report.get("domain_propagation")}
         model = convert_static_regions(model, [current], selected, config, report=local, region_cache=region_cache,
-                                       all_profiles=profiles)
+                                       all_profiles=profiles, propagation=propagation)
         region, = local["regions"]
         region["indices"] = list(names.values())
         report["regions"].append(region)
