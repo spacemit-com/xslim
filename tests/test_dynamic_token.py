@@ -5,6 +5,7 @@ from unittest.mock import patch
 import numpy as np
 import onnxruntime as ort
 from onnx import TensorProto as T, helper as h, numpy_helper as nh
+from onnx.reference import ReferenceEvaluator
 
 from xslim import plan_model
 from xslim.mixed import apply_plan
@@ -26,9 +27,11 @@ def linear(version, shape):
     return h.make_model(g, ir_version=9, opset_imports=[h.make_opsetid("", version)])
 
 
-def session(model):
+def session(model, *, x64_precision=False):
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = opts.inter_op_num_threads = 1
+    if x64_precision:
+        opts.add_session_config_entry("session.x64quantprecision", "1")
     return ort.InferenceSession(model.SerializeToString(), opts, providers=["CPUExecutionProvider"])
 
 
@@ -77,9 +80,13 @@ class DynamicTokenTest(unittest.TestCase):
         cfg = policy()
         model, _ = apply_plan(source, plan_model(source, cfg), cfg)
         x = np.array([[3e38, -3e38, 0, 0], [0, 1, -1, 0]], np.float32)
-        out, = session(model).run(None, {"x": x})
+        # Isolate FP32 range overflow from saturating pairwise U8S8 products on non-VNNI x86.
+        # Limit ORT's weight rewrite to this single-consumer case (shared weights can collide).
+        ref, = ReferenceEvaluator(model).run(None, {"x": x})
+        out, = session(model, x64_precision=True).run(None, {"x": x})
         self.assertTrue(np.isfinite(out).all())
         np.testing.assert_allclose(out, x @ w, rtol=.03, atol=1e-6)
+        np.testing.assert_allclose(out, ref, rtol=1e-6, atol=1e-6)
 
     def test_shared_input_distinguishes_granularity(self):
         source = linear(24, ["M", 4])
