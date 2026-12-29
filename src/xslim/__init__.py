@@ -7,16 +7,9 @@ from .precision_v3 import make_onnx_model
 
 
 def quantize_onnx_model(path_or_config, input_onnx_model_or_path=None, output_path=None):
-    """Convert a versioned precision policy or dispatch an unchanged legacy configuration."""
-    from .policy import load_json
-    from pathlib import Path
-
-    cfg = load_json(path_or_config) if isinstance(path_or_config, (str, Path)) else path_or_config
-    if isinstance(cfg, dict) and ("schema_version" in cfg or "precision_policy" in cfg):
-        from .mixed import convert_model
-        return convert_model(path_or_config, input_onnx_model_or_path, output_path)[0]
-    from .xslim_pipeline import quantize_onnx_model as legacy
-    return legacy(cfg, input_onnx_model_or_path, output_path)
+    """Compatibility alias. New callers use xslim.onnx.quantize(source, config, output_path)."""
+    from .onnx import quantize
+    return quantize(input_onnx_model_or_path, path_or_config, output_path)
 
 
 # The previous wildcard imports also exposed submodules and names from defs.
@@ -25,7 +18,7 @@ _EXPORTS = {
         MIN_ONNX_OPSET_VERSION OBSERVER_FLOATING_MSE_FETCHES OBSERVER_MAX_BIAS_VAL OBSERVER_MAX_SCALE_THRESHOLD
         OBSERVER_MIN_SCALE_THRESHOLD OBSERVER_PERCENTILE OBSERVER_SIGMOID_MAX_VALUE Optional PASSIVE_OPERATIONS
         PrecisionLevel XQUANT_CONFIG XQUANT_GLOBAL_CONFIGURATION get_default_onnx_opset_version
-        is_ai_onnx_operator_supported logging onnx os resolve_operator_domain xslim_debug xslim_error
+        is_ai_onnx_operator_supported logging os resolve_operator_domain xslim_debug xslim_error
         xslim_info xslim_trace xslim_warning""",
     "optimizer": """ActivationClipRefine AsymmetricaUnsignlAlignSign ComputingFusionPass FlattenGemmFusionPass
         FormatBatchNormalizationPass GraphLegalized HardSwishFusionPass LSQDelegatorDecorator
@@ -38,7 +31,7 @@ _EXPORTS = {
     "analyse": "statistical_analyse",
 }
 _LAZY = {name: module for module, names in _EXPORTS.items() for name in names.split()}
-_MODULES = [*_EXPORTS, "logger", "onnx_graph_helper", "onnxslim_pass", "ppq_decorator", "xslim_pipeline", "xslim_setting"]
+_MODULES = ["onnx", "torch", *_EXPORTS, "logger", "onnx_graph_helper", "onnxslim_pass", "ppq_decorator", "xslim_pipeline", "xslim_setting"]
 __all__ = ["make_onnx_model", "quantize_onnx_model", "inspect_model", "plan_model", *_LAZY, *_MODULES]
 
 

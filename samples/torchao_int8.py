@@ -7,13 +7,11 @@ import torch
 from PIL import Image
 from torch import nn
 from torch.utils.data import DataLoader
-from torchao.quantization.pt2e import disable_observer, move_exported_model_to_eval
-from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e
+from torchao.quantization.pt2e import disable_observer
 from torchvision import models
 from torchvision.ops import StochasticDepth
 
-from xslim.torch import prepare
-from xslim.torch.pt2e import XSlimQuantizer, export_onnx
+from xslim.torch import XSlimQuantizer, convert, export_onnx, prepare
 
 
 WEIGHTS = {
@@ -105,9 +103,8 @@ def main():
             loss.backward()
             nn.utils.clip_grad_norm_(prepared.parameters(), 10.0, error_if_nonfinite=True)
             optimizer.step()
-        move_exported_model_to_eval(prepared)
 
-    converted = convert_pt2e(prepared)
+    converted = convert(prepared)
     export_onnx(converted, (example,), args.output, input_names=["image"], output_names=["logits"])
     print(f"Exported {len(quantizer.decisions)} annotated layers to {args.output}")
 

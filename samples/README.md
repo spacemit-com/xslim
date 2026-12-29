@@ -2,6 +2,8 @@
 
 [中文版](README_zh.md) | English
 
+[Quantization frontends, v3 presets and migration](../doc/frontends.md)
+
 This directory contains ready-to-run quantization examples for XSlim.
 
 ## Setup

@@ -168,3 +168,7 @@ The candidate manifest binds the build environment. A changed build requires a n
 Pin `target.architecture` (for example `riscv64`), `target.ep_sha256` and `target.ort_version` when a specific deployment is required. A different EP build or host then fails preflight before validation. A descriptive `device_ref` alone cannot establish machine identity.
 
 To compare activation granularity in 3.0, declare both `whole` and `rows` from the [dynamic example](examples.md#dynamic-token) in the goal and policy. Use `analyze --workspace run --mode profiles --profiles whole,rows` with the desired `--groups`. These profiles share one dynamic INT8 mode. A per-tensor authorization does not grant per-token access. Both granularity and selected profile participate in caching. Use the workspace's actual fallback evidence when ranking for a target.
+
+### Migrate a project
+
+[Migrate](frontends.md) the policy and goal separately. Create a fresh workspace and repeat planning and acceptance. Profile trials retain failed measurements and reasons. Ranking excludes failed candidates and incomparable NMSE for zero references. Workspaces store single-file models that fit in memory.

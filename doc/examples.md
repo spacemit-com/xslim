@@ -396,10 +396,8 @@ The native frontend captures an FP32 module and a tuple of example inputs with `
 
 ```python
 import torch
-from xslim.torch import prepare
-from xslim.torch.pt2e import XSlimQuantizer
-from torchao.quantization.pt2e import disable_observer, move_exported_model_to_eval
-from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e
+from xslim.torch import XSlimQuantizer, prepare, convert
+from torchao.quantization.pt2e import disable_observer
 
 def int8(model, example, calibration, train=None):
     qat = train is not None
@@ -411,8 +409,7 @@ def int8(model, example, calibration, train=None):
     if qat:
         prepared.apply(disable_observer)
         train(prepared)
-        move_exported_model_to_eval(prepared)
-    return convert_pt2e(prepared), quantizer.decisions
+    return convert(prepared), quantizer.decisions
 ```
 
 Convolution (including grouped and depthwise) and Linear use signed INT8 with symmetric per-output-channel weights and affine per-tensor activations, both in [-128, 127]. Bias and graph I/O remain floating point. Residual addition and branches do not force shared parameters. Pass `exclude_modules=("classifier",)` to the quantizer to skip a subtree. Inspect `decisions` for annotation coverage and profile the runtime for actual execution precision.
@@ -436,31 +433,30 @@ for x, labels in train_loader:
     loss = torch.nn.functional.cross_entropy(prepared(x), labels)
     loss.backward()
     optimizer.step()
-move_exported_model_to_eval(prepared)
-converted = convert_pt2e(prepared)
+converted = convert(prepared)
 ```
 
 Use `qparam_update="frozen"` for fixed scales while still training the model weights. Call `initialize_qat` once before optimizer construction to replace the observers in place and register LSQ scales. Calling `disable_observer` alone cannot switch the graph to QAT. Do not re-enable the frozen observers. For checkpoint reloads, initialize the same training stage and policy before loading the training state.
 
 ### Export W4A8 and W4A4
 
-Use the imports above. Change activation_bits to 8 for W4A8. For QAT, pass the same bit settings to the previous training example, run `initialize_qat` after calibration and export only after `convert_pt2e`.
+Use the imports above. Change activation_bits to 8 for W4A8. For QAT, pass the same bit settings to the previous training example, run `initialize_qat` after calibration and export only after `convert`.
 
 ```python
-from xslim.torch.pt2e import XSlimQuantizer, export_onnx
+from xslim.torch import XSlimQuantizer, export_onnx
 
 q = XSlimQuantizer(weight_bits=4, activation_bits=4)
 p = prepare(model.eval(), (example,), quantizer=q)
 with torch.no_grad():
     for x in calibration:
         p(x)
-converted = convert_pt2e(p)
+converted = convert(p)
 export_onnx(converted, (example,), "w4a4.onnx", input_names=["image"])
 ```
 
 PyTorch stores 4-bit codes in INT8 tensors. Plain torch.onnx.export can lose A4 clipping. Here `export_onnx` reads the converted graph's actual ranges, uses opset 21 for W4, encodes weights and corresponding zero points as INT4 and selects INT4 zero points for A4 Q/DQ. W8A8 keeps opset 18. This supports single-file, statically quantized graphs with one precision policy. Choose a fresh output path.
 
-Use the following optimization level for W4A4 on ORT 1.24.3 CPU. More aggressive defaults can propagate INT4 into unsupported pooling operators or fail during Clip fusion. Profile actual kernel precision separately. For the XSlim comparison, also disable the bias rewrite to keep the original FP32 bias. The example matches the CPU evaluation settings for this experiment.
+Use the following optimization level for W4A4 on ORT 1.31.1 CPU. More aggressive defaults can propagate INT4 into unsupported pooling operators or fail during Clip fusion. Profile actual kernel precision separately. For the XSlim comparison, also disable the bias rewrite to keep the original FP32 bias. The example matches the CPU evaluation settings for this experiment.
 
 ```python
 import onnxruntime as ort
@@ -488,9 +484,9 @@ xslim quantize -c samples/v3/dynamic.json -i model.onnx -o output/dynamic.onnx -
 
 ```python
 import xslim
-plan = xslim.plan_model("model.onnx", "samples/v3/dynamic.json")
+plan = xslim.onnx.plan("model.onnx", "samples/v3/dynamic.json")
 print(plan["coverage"], plan["target_opset"])
-xslim.quantize_onnx_model("samples/v3/dynamic.json", "model.onnx", "output/python.onnx")
+xslim.onnx.quantize("model.onnx", "samples/v3/dynamic.json", "output/python.onnx")
 ```
 
 For the [mixed example](../samples/v3/mixed.json), copy the JSON next to a classifier with an `image` input, Conv, constant-B MatMul, Gemm and Add. Provide preprocessed NPY tensors under `data/` and one relative filename per line in `data/calibration.txt`. Adapt the rules and names to your graph. Run `xslim quantize -c mixed.json -o mixed.onnx --json`. Inspect `mixed.plan.json` for decisions and `mixed.report.json` for realized operators, INT8 code storage and calibration evidence. See the [workspace example](agent_workflow.md#v3).

@@ -7,13 +7,14 @@ from onnx import TensorProto as T, helper, numpy_helper
 class TokenQuantizer:
     """Share row statistics across projections, independently of per-tensor consumers."""
 
-    def __init__(self, fresh, nodes, initializers, opset):
+    def __init__(self, fresh, nodes, initializers, opset, *, external=None):
         self.fresh = fresh
         self.nodes = nodes
         self.initializers = initializers
         self.activations = {}
         self.column_sums = {}
         self.opset = opset
+        self.array = external.array if external is not None else numpy_helper.to_array
         self.zero = self.constant(0, "zero")
         self.one = self.constant(1, "one")
         self.qmax = self.constant(255, "qmax")
@@ -67,7 +68,7 @@ class TokenQuantizer:
         q, scale, zp = self.activations[x]
         if wi not in self.column_sums:
             weight = next(t for t in reversed(self.initializers) if t.name == wi)
-            sums = numpy_helper.to_array(weight).sum(axis=0, dtype=np.int32)
+            sums = self.array(weight).sum(axis=0, dtype=np.int32)
             self.column_sums[wi] = self.constant(sums, "column_sum", np.int32)
 
         # ORT CPU accepts only a scalar A zero point. With symmetric weights:
@@ -79,7 +80,7 @@ class TokenQuantizer:
         self.op("Mul", self.op("Cast", acc, to=T.FLOAT), self.op("Mul", scale, ws), output=y)
 
 
-def verify_token(node, x, y, producers, weights, types, uses):
+def verify_token(node, x, y, producers, weights, types, uses, *, external=None):
     """Check the centered INT32 path, including the connection to the quantizer's own zero point."""
     nodes = []
 
@@ -153,7 +154,7 @@ def verify_token(node, x, y, producers, weights, types, uses):
     require(factors.input[0] == scale and factors.input[1] in weights)
     sums = correction.input[1]
     require(wi in weights and sums in weights and weights[sums].data_type == T.INT32)
-    require(np.array_equal(numpy_helper.to_array(weights[sums]),
-                           numpy_helper.to_array(weights[wi]).sum(axis=0, dtype=np.int32)))
+    codes = external.array(weights[wi]) if external is not None else numpy_helper.to_array(weights[wi])
+    require(np.array_equal(numpy_helper.to_array(weights[sums]), codes.sum(axis=0, dtype=np.int32)))
     return {"nodes": nodes, "codes": wi, "scale": factors.input[1], "activation_scale": scale,
             "activation_zero_point": zp, "weight_column_sum": sums}

@@ -7,7 +7,7 @@ import sys
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="xslim", formatter_class=argparse.RawTextHelpFormatter,
-        epilog="Commands: capabilities, torch capabilities, inspect, plan, quantize, validate, analyze, search-local, "
+        epilog="Commands: capabilities, torch capabilities, inspect, migrate, optimize, repack, plan, quantize, validate, analyze, search-local, "
                "recipe, knowledge, prepare, status, resume, evaluate, benchmark, compare, "
                "finalize, export, replay, verify. Use xslim COMMAND --help.",
     )
@@ -70,20 +70,9 @@ def main(argv=None) -> int:
         }
         if args.opset is not None:
             args.config["model_parameters"] = {"opset": args.opset}
-    elif args.opset is not None:
-        from .policy import load_json
-        config = load_json(args.config)
-        if isinstance(config, dict) and ("schema_version" in config or "precision_policy" in config):
-            # Keep the source path for relative inputs and output alias protection.
-            from .mixed import convert_model
-            convert_model(args.config, args.input_path, args.output_path, opset=args.opset)
-            return 0
-        config.setdefault("model_parameters", {})["opset"] = args.opset
-        args.config = config
+    from .onnx import quantize
 
-    from . import quantize_onnx_model
-
-    quantize_onnx_model(args.config, args.input_path, args.output_path)
+    quantize(args.input_path, args.config, args.output_path, opset=args.opset)
     return 0
 
 

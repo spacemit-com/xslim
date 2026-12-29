@@ -190,6 +190,17 @@ def probe_device(ep_lib):
             "architecture": platform.machine()}
 
 
+def _session_config(target):
+    config = dict(SESSION_CONFIG)
+    if type(target.get("x64_quant_precision", False)) is not bool:
+        raise ValueError("Expected boolean target.x64_quant_precision")
+    if target.get("x64_quant_precision"):
+        if platform.machine().lower() not in ("x86_64", "amd64"):
+            raise ValueError("x64_quant_precision requires an x86-64 host")
+        config["session.x64quantprecision"] = "1"
+    return config
+
+
 def _session(path, target, device=None, profile=None):
     opts = ort.SessionOptions()
     levels = {"disabled": ort.GraphOptimizationLevel.ORT_DISABLE_ALL, "basic": ort.GraphOptimizationLevel.ORT_ENABLE_BASIC,
@@ -200,7 +211,7 @@ def _session(path, target, device=None, profile=None):
     opts.graph_optimization_level = levels[level]
     opts.intra_op_num_threads = _integer(target.get("intra_threads", 1), "intra_threads")
     opts.inter_op_num_threads = _integer(target.get("inter_threads", 1), "inter_threads")
-    for key, value in SESSION_CONFIG.items():
+    for key, value in _session_config(target).items():
         opts.add_session_config_entry(key, value)
     if device is None:
         return ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"], enable_fallback=False)
@@ -232,7 +243,7 @@ def _open_runner(path, target, ep_lib):
     runner = _session(path, target, device)
     evidence = {"backend": "cpu" if device is None else "spacemit.ort_default", "architecture": platform.machine(),
                 "device_verified": device is not None, "ort_version": ort.__version__,
-                "session_config": dict(SESSION_CONFIG), "optimization_level": target.get("optimization_level", "all"),
+                "session_config": _session_config(target), "optimization_level": target.get("optimization_level", "all"),
                 "intra_threads": target.get("intra_threads", 1), "inter_threads": target.get("inter_threads", 1),
                 "ep_sha256": digest, "unverified": ["spacemit.ort_default"] if device is None else []}
     if target.get("runtime_precision_required"):

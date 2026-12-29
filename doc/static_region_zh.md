@@ -48,3 +48,17 @@ XSlim 关闭图优化并使用 CPU ONNX Runtime，每批执行一次参考图的
 ## 校准来源
 
 `calibration_parameters.source` 默认为 `reference`。在浮点源上一次采集多个区域的边界，适合初筛。设为 `progressive` 后按区域依赖顺序逐段转换，用已经回填的上游和实际 FP16 岛采集下一段的输入。该模式会重复执行所需前缀，成本较高。检查报告的 `calibration_source`，在相同调优数据上比较两种候选的效果。
+
+## V3 扩展
+
+[静态预设](frontends_zh.md) 在原有 PPQ 区域外支持 12 类整数域算子和 17 类激活边界 QDQ 算子。使用 `xslim capabilities --json` 查看列表。整数域共用标量尺度和零点。索引、形状和归一化参数保留原类型。MaxPool 带索引或归一化算子带额外输出时不采用此扩展。新增边界可能改变融合，须重新检查实际执行提供程序和指标。
+
+### 检查 MaxPool 回退
+
+在 x86-64、ORT 1.31.1 和 SpacemiT EP 2.1.0-a5 的 ResNet50 导出图上，扩展静态策略使一个 INT8 MaxPool 回退到 CPU。确认分配后，在 `precision_policy.rules` 加入下列规则保留该池化的浮点计算，实测输入形状通过了 `validate --cpu-fallback forbid`。
+
+```json
+{"id":"keep_pool","match":{"op_type":"MaxPool"},"use":"preserve","locked":true}
+```
+
+只想调整单个池化时，把 `op_type` 匹配改为唯一的节点名。模型没有匹配节点时省略这条规则。请在实际设备、目标库和输入形状下重新验证。

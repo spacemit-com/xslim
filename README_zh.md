@@ -122,37 +122,26 @@ xslim replay --manifest delivery/manifest.json -i model.onnx -o rebuilt.onnx --j
 
 ### Python API
 
-使用 `xslim.inspect_model(source)` 查看模型结构，用 `xslim.plan_model(source, config)` 预览精度计划。`xslim.quantize_onnx_model` 同时支持旧配置和 [v2 精度策略](doc/configuration_zh.md)。
+从[两套公开入口与迁移指南](doc/frontends_zh.md)选择流程。已有浮点 ONNX 用 `xslim.onnx`。原生 PyTorch 用 `xslim.torch` 的 `XSlimQuantizer`、`prepare`、`convert` 和 `export_onnx`。
 
 ```python
-import xslim
+from xslim import onnx as xs
 
-# 使用 JSON 配置文件
-xslim.quantize_onnx_model("config.json")
-
-# 使用字典
-config = {
-    "model_parameters": {
-        "onnx_model": "model.onnx",
-        "working_dir": "./output"
-    },
-    "calibration_parameters": {
-        "input_parameters": [{
-            "mean_value": [123.675, 116.28, 103.53],
-            "std_value": [58.395, 57.12, 57.375],
-            "color_format": "rgb",
-            "preprocess_file": "PT_IMAGENET",
-            "data_list_path": "./calib_img_list.txt"
-        }]
-    }
-}
-xslim.quantize_onnx_model(config)
-
-# 也可以直接传入模型路径和输出路径
-xslim.quantize_onnx_model("config.json", "input.onnx", "output.onnx")
+plan = xs.plan("model.onnx", preset="dynamic_int8")
+print(plan["coverage"])
+xs.quantize("model.onnx", output_path="int8.onnx", preset="dynamic_int8")
+xs.validate("int8.onnx", ["input.npy"])
 ```
 
-### 命令行
+```bash
+xslim plan -i model.onnx --preset dynamic_token --json
+xslim quantize -i model.onnx --preset dynamic_token -o token.onnx --json
+xslim migrate -c config.json -o compatible.json
+```
+
+### 兼容命令
+
+`xslim.quantize_onnx_model(config, source, output)` 仍可使用。以下无配置命令调用原整图后端，输出覆盖和算子域可能与上方 V3 预设不同。
 
 ```bash
 # 安装后的标准命令入口

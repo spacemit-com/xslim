@@ -3,6 +3,7 @@ import copy
 import json
 import os
 import tempfile
+from contextlib import nullcontext
 from collections import Counter
 from math import prod
 from pathlib import Path
@@ -11,8 +12,9 @@ import numpy as np
 import onnx
 from onnx import TensorProto as T, helper, numpy_helper
 
+from .model_io import external_weights, guard_calibration, guard_outputs, read_header, save_model
 from .policy import read_config
-from .precision import plan_model, read_model, value_types
+from .precision import fixed_weights, plan_model, value_types
 
 
 class _Names:
@@ -49,26 +51,49 @@ def _weight_axis(node, profile):
     return 1  # Logical B[K,N] for dynamic Gemm/MatMul or ungrouped ConvTranspose W[C_in,C_out,...]
 
 
-def _encode_weight(weight, axis, transpose):
-    array = numpy_helper.to_array(weight)
+def _encode_weight(weight, axis, transpose, name, external):
+    array = external.array(weight) if external is not None else numpy_helper.to_array(weight)
     if transpose:
         array = array.T
-    if array.dtype != np.float32 or not array.size or not np.isfinite(array).all():
+    if array.dtype != np.float32 or not array.size:
         raise ValueError(f"Invalid INT8 weight: {weight.name}")
+
+    # Use the same two passes for resident and mapped weights. Each block selects a
+    # contiguous range in the logical output layout, including transposed Gemm B.
+    def blocks():
+        if external is None:
+            yield (slice(None),) * array.ndim
+        else:
+            yield from external.blocks(array)
+
     reduce_axes = tuple(i for i in range(array.ndim) if i != axis)
-    maximum = np.max(np.abs(array), axis=reduce_axes)
+    maximum = np.zeros(() if axis is None else array.shape[axis], np.float32)
+    for key in blocks():
+        target = maximum if axis is None else maximum[key[axis]]
+        np.maximum(target, np.max(np.abs(array[key]), axis=reduce_axes), out=target)
+    if not np.isfinite(maximum).all():
+        raise ValueError(f"Invalid INT8 weight: {weight.name}")
     scale = np.where(maximum == 0, 1, maximum / np.float32(127)).astype(np.float32)
     if np.any(scale <= 0):
         raise ValueError(f"Unrepresentable INT8 weight scale: {weight.name}")
-    shape = [size if i == axis else 1 for i, size in enumerate(array.shape)]
-    integer = np.clip(np.rint(array / scale.reshape(shape)), -127, 127).astype(np.int8)
+
+    def codes():
+        layout = [-1 if i == axis else 1 for i in range(array.ndim)]
+        for key in blocks():
+            step = scale if axis is None else scale[key[axis]].reshape(layout)
+            yield np.clip(np.rint(array[key] / step), -127, 127).astype(np.int8)
+
+    if external is not None:
+        integer = external.store_codes(name, array.shape, (block.tobytes() for block in codes()))
+    else:
+        integer = numpy_helper.from_array(next(codes()), name)
     return integer, scale
 
 
-def _lower_weights(graph, dynamic, weight_only, opset):
+def _lower_weights(graph, dynamic, weight_only, opset, *, v3=False, external=None):
     """Share codes by physical layout and quantization axis across compatible consumers."""
     fresh = _Names(graph)
-    weights = {w.name: w for w in graph.initializer}
+    weights = fixed_weights(graph, include_literals=v3)
     rewritten = []
     cached_weights = {}
     dequantized = {}
@@ -86,9 +111,9 @@ def _lower_weights(graph, dynamic, weight_only, opset):
         axis = _weight_axis(node, profile)
         key = (w, axis, transpose)
         if key not in cached_weights:
-            integer, scale = _encode_weight(weights[w], axis, transpose)
             wi, ws = fresh("weight"), fresh("scale")
-            graph.initializer.extend([numpy_helper.from_array(integer, wi), numpy_helper.from_array(scale, ws)])
+            integer, scale = _encode_weight(weights[w], axis, transpose, wi, external)
+            graph.initializer.extend([integer, numpy_helper.from_array(scale, ws)])
             cached_weights[key] = (wi, ws, scale.shape)
         wi, ws, shape = cached_weights[key]
         if node.name in weight_only:
@@ -111,14 +136,26 @@ def _lower_weights(graph, dynamic, weight_only, opset):
             if token is None:
                 from .dynamic_token import TokenQuantizer
 
-                token = TokenQuantizer(fresh, rewritten, graph.initializer, opset)
+                token = TokenQuantizer(fresh, rewritten, graph.initializer, opset, external=external)
             token.emit(node, x, wi, ws, y)
         else:
-            if x not in activations:
+            safe = profile.get("activation", {}).get("safe_range", False)
+            if (x, safe) not in activations:
                 xi, xs, xz = (fresh(label) for label in ("activation", "scale", "zero_point"))
-                rewritten.append(helper.make_node("DynamicQuantizeLinear", [x], [xi, xs, xz], name=fresh("dynamic")))
-                activations[x] = (xi, xs, xz)
-            xi, xs, xz = activations[x]
+                data = x
+                if safe:
+                    # A finite FP32 hi-lo can overflow in DQL. Scale by an exact power of two first.
+                    data, half, two = fresh("reduced"), fresh("half"), fresh("two")
+                    graph.initializer.extend(numpy_helper.from_array(np.float32(v), k)
+                                             for v, k in ((.5, half), (2., two)))
+                    rewritten.append(helper.make_node("Mul", [x, half], [data], name=fresh("halve")))
+                rewritten.append(helper.make_node("DynamicQuantizeLinear", [data], [xi, xs, xz], name=fresh("dynamic")))
+                if safe:
+                    restored = fresh("scale")
+                    rewritten.append(helper.make_node("Mul", [xs, two], [restored], name=fresh("restore")))
+                    xs = restored
+                activations[x, safe] = (xi, xs, xz)
+            xi, xs, xz = activations[x, safe]
             acc, value, factor = (fresh(label) for label in ("acc", "float", "factor"))
             rewritten.extend([
                 helper.make_node("MatMulInteger", [xi, wi, xz], [acc], name=node.name),
@@ -275,7 +312,7 @@ def _normalized(source, plan, target):
     return model
 
 
-def _materialize(model, names, plan, cfg, report, region_cache):
+def _materialize(model, names, plan, cfg, report, region_cache, external=None):
     decisions = plan["nodes"]
     v3 = plan.get("schema_version") == 3
     static_regions = plan["static_regions"]
@@ -302,7 +339,7 @@ def _materialize(model, names, plan, cfg, report, region_cache):
     def lower_nonstatic(graph_model):
         if dynamic or weight_only:
             opset = next(o.version for o in graph_model.opset_import if o.domain in ("", "ai.onnx"))
-            _lower_weights(graph_model.graph, dynamic, weight_only, opset)
+            _lower_weights(graph_model.graph, dynamic, weight_only, opset, v3=v3, external=external)
         if halves:
             _half(graph_model, halves, fold_literals=not v3)
 
@@ -325,7 +362,7 @@ def _materialize(model, names, plan, cfg, report, region_cache):
     return model
 
 
-def apply_plan(source, plan, cfg, *, region_cache=None):
+def apply_plan(source, plan, cfg, *, region_cache=None, external=None):
     v3 = plan.get("schema_version") == 3
     target = plan["target_opset"] if v3 else cfg.get("model_parameters", {}).get("opset")
     model = _normalized(source, plan, target)
@@ -339,16 +376,17 @@ def apply_plan(source, plan, cfg, *, region_cache=None):
         report["int8_mode"] = plan["int8_mode"]
     if cfg.get("quantization_parameters", {}).get("analysis_enable"):
         report["analysis"] = {"state": "pending", "reason": "Run xslim analyze with explicit evaluation inputs"}
-    model = _materialize(model, names, plan, cfg, report, region_cache if v3 else None)
+    model = _materialize(model, names, plan, cfg, report, region_cache if v3 else None, external)
     by_name = {n.name: n for n in model.graph.node}
     if v3:
         from .precision_v3 import source_opset
 
-        if source_opset(model) != target:
+        preserve = cfg.get("model_parameters", {}).get("domain_policy") == "preserve"
+        if source_opset(model, preserve=preserve) != target:
             raise ValueError("Unexpected output opset")
         # Standard nodes have been verified. Drop unused imports from source exporters.
         for i in reversed(range(len(model.opset_import))):
-            if model.opset_import[i].domain not in ("", "ai.onnx"):
+            if not preserve and model.opset_import[i].domain not in ("", "ai.onnx"):
                 del model.opset_import[i]
         report["calibration_used"] = bool(plan["static_regions"])
     if v3 or plan.get("int8_mode") == "dynamic":
@@ -361,7 +399,8 @@ def apply_plan(source, plan, cfg, *, region_cache=None):
             node.metadata_props.extend(src.metadata_props)
     if model.graph.input != source.graph.input or model.graph.output != source.graph.output:
         raise ValueError("Conversion changed public I/O")
-    onnx.checker.check_model(model, full_check=True)
+    if external is None:
+        onnx.checker.check_model(model, full_check=True)
     inferred = onnx.shape_inference.infer_shapes(model, check_type=True, strict_mode=True)
     types = value_types(inferred)
     for name, decision in zip(names, decisions):
@@ -373,14 +412,37 @@ def apply_plan(source, plan, cfg, *, region_cache=None):
                           for name, d in zip(names, decisions)]
     report["op_counts"] = dict(Counter(n.op_type for n in model.graph.node))
     if v3:
-        _verify_realization(source, model, decisions, report, types, by_name)
+        _verify_realization(source, model, decisions, report, types, by_name, external=external)
+        # A Constant may also be a public output or feed an untouched consumer.
+        used = {v for n in model.graph.node for v in n.input} | {v.name for v in model.graph.output}
+        replaced = {src.input[1] for src, item in zip(source.graph.node, report["realized"]) if "codes" in item}
+        dead = {n.output[0] for n in model.graph.node if n.op_type == "Constant" and n.domain in ("", "ai.onnx")
+                and n.output[0] in replaced and n.output[0] not in used}
+        if dead:
+            for item in report["realized"]:
+                if set(item["output_values"]) & dead:
+                    item.update(nodes=[], folded=True)
+            for i in reversed(range(len(model.graph.node))):
+                if any(v in dead for v in model.graph.node[i].output):
+                    del model.graph.node[i]
+            for i in reversed(range(len(model.graph.value_info))):
+                if model.graph.value_info[i].name in dead:
+                    del model.graph.value_info[i]
+            report["op_counts"] = dict(Counter(n.op_type for n in model.graph.node))
+            report["model_bytes"] = model.ByteSize()
+            if external is None:
+                onnx.checker.check_model(model, full_check=True)
     return model, report
 
 
-def _static_evidence(src, node, profile, item, producers, static, weights):
+def _static_evidence(src, node, profile, item, producers, static, weights, source_weights):
     """The PPQ view has been spliced and redundant pairs removed. Check every remaining consumer."""
     from .precision_v3 import WEIGHT_OPS
 
+    from .static_region import check_domain_node, INTEGER_DOMAIN_OPS
+
+    if check_domain_node(src, node, profile, item, producers, static, weights):
+        return
     dense = node.op_type in WEIGHT_OPS
     integer_bias = profile.get("bias", {}).get("dtype") == "int32"
     if integer_bias and (len(node.input) < 3 or not node.input[2]):
@@ -398,11 +460,19 @@ def _static_evidence(src, node, profile, item, producers, static, weights):
         if dense and slot == 1:
             if dq.input[0] not in weights or weights[dq.input[0]].data_type != T.INT8:
                 raise ValueError(f"Missing static INT8 weight at {node.name}")
+            if src.op_type == "Gemm" and src.input[1] in source_weights:
+                def logical_shape(op, tensor):
+                    dims = list(tensor.dims)
+                    return dims[::-1] if any(a.name == "transB" and a.i for a in op.attribute) else dims
+
+                if logical_shape(src, source_weights[src.input[1]]) != logical_shape(node, weights[dq.input[0]]):
+                    raise ValueError(f"Static Gemm logical dimensions changed at {node.name}")
             scale = weights[dq.input[1]]
             axis = next((a.i for a in dq.attribute if a.name == "axis"), 1) if scale.dims else None
             granularity = profile.get("weight", {}).get("granularity")
             if granularity is not None:
-                expected = _weight_axis(src, profile)
+                # PPQ can normalize Gemm B[K,N] to B[N,K] with transB=1.
+                expected = _weight_axis(node, profile)
                 if expected is not None and src.op_type == "MatMul":
                     expected = len(weights[dq.input[0]].dims) - 1
                 if axis != expected:
@@ -416,7 +486,7 @@ def _static_evidence(src, node, profile, item, producers, static, weights):
             item.update(bias_codes=dq.input[0], bias_scale=dq.input[1])
         elif dq.input[0] not in weights:
             q = producers.get(dq.input[0])
-            if q is None or q.op_type != "QuantizeLinear":
+            if q is None or not (q.op_type == "QuantizeLinear" or (q.op_type in INTEGER_DOMAIN_OPS and q.name in static)):
                 raise ValueError(f"Missing static activation at {node.name} input {slot}")
             item["nodes"].append(q.name)
     for value in src.output:
@@ -425,7 +495,7 @@ def _static_evidence(src, node, profile, item, producers, static, weights):
             item["nodes"].extend([producers[dq.input[0]].name, dq.name])
 
 
-def _verify_tensor(node, x, y, producers, weights, types, uses):
+def _verify_tensor(node, x, y, producers, weights, types, uses, *, safe=False):
     """Check the per-tensor DQL chain and sole consumers required for fusion."""
     if node.op_type != "MatMulInteger" or len(node.input) != 3:
         raise ValueError(f"Missing MatMulInteger for {node.name}")
@@ -434,24 +504,35 @@ def _verify_tensor(node, x, y, producers, weights, types, uses):
     if dql is None or dql.op_type != "DynamicQuantizeLinear" or scaled is None or scaled.op_type != "Mul":
         raise ValueError(f"Missing dynamic activation or rescaling at {node.name}")
     cast, product = (producers.get(value) for value in scaled.input)
+    scale, extra = dql.output[1], []
+    if safe:
+        half = producers.get(dql.input[0])
+        twice = producers.get(product.input[0]) if product else None
+        for op, operand, constant in ((half, x, .5), (twice, scale, 2.)):
+            if (op is None or op.op_type != "Mul" or op.input[0] != operand or op.input[1] not in weights or
+                    not np.array_equal(numpy_helper.to_array(weights[op.input[1]]), np.float32(constant))):
+                raise ValueError(f"Missing safe range scaling for {node.name}")
+            extra.append(op.name)
+        x, scale = half.output[0], twice.output[0]
     if (dql.input[0] != x or list(node.input[::2]) != list(dql.output[::2]) or types[node.output[0]] != T.INT32 or
             cast is None or cast.op_type != "Cast" or cast.input[0] != node.output[0] or types[cast.output[0]] != T.FLOAT or
-            product is None or product.op_type != "Mul" or product.input[0] != dql.output[1] or
+            product is None or product.op_type != "Mul" or product.input[0] != scale or
             node.input[1] not in weights or product.input[1] not in weights or
             uses[node.output[0]] != 1 or uses[cast.output[0]] != 1):
         raise ValueError(f"Dynamic INT8 plan was not realized for {node.name}")
-    return {"nodes": [op.name for op in (dql, node, cast, product, scaled)],
-            "codes": node.input[1], "scale": product.input[1], "activation_scale": dql.output[1],
+    return {"nodes": extra + [op.name for op in (dql, node, cast, product, scaled)],
+            "codes": node.input[1], "scale": product.input[1], "activation_scale": scale,
             "activation_zero_point": dql.output[2]}
 
 
-def _verify_realization(source, model, decisions, report, types, by_name):
+def _verify_realization(source, model, decisions, report, types, by_name, *, external=None):
     producers = {x: n for n in model.graph.node for x in n.output if x}
     weights = {w.name: w for w in model.graph.initializer}
     uses = Counter(x for n in model.graph.node for x in n.input)
     uses.update(out.name for out in model.graph.output)
     source_names = {item["node"] for item in report["realized"]}
-    source_shapes = {w.name: list(w.dims) for w in source.graph.initializer}
+    source_weights = fixed_weights(source.graph, include_literals=True)
+    source_shapes = {k: list(w.dims) for k, w in source_weights.items()}
     transposes = {n.input[0]: n for n in model.graph.node if n.op_type == "Transpose" and n.name not in source_names}
     static = {item["node"] for item, d in zip(report["realized"], decisions) if d["precision"] == "static_int8"}
     for src, decision, item in zip(source.graph.node, decisions, report["realized"], strict=True):
@@ -473,7 +554,10 @@ def _verify_realization(source, model, decisions, report, types, by_name):
                 from .dynamic_token import verify_token
 
                 verify = verify_token
-            item.update(verify(n, x, y, producers, weights, types, uses))
+            context = {"external": external} if external is not None and granularity == "per_token" else {}
+            if profile.get("activation", {}).get("safe_range"):
+                context["safe"] = item["safe_range"] = True
+            item.update(verify(n, x, y, producers, weights, types, uses, **context))
             item["nodes"] = before + item["nodes"] + after
         elif mode == "weight_only_int8":
             dq = producers.get(n.input[1])
@@ -483,7 +567,7 @@ def _verify_realization(source, model, decisions, report, types, by_name):
                 raise ValueError(f"Weight-only INT8 plan was not realized for {n.name}")
             item.update(nodes=[dq.name, n.name], codes=dq.input[0], scale=dq.input[1])
         elif mode == "static_int8":
-            _static_evidence(src, n, profile, item, producers, static, weights)
+            _static_evidence(src, n, profile, item, producers, static, weights, source_weights)
         elif mode == "fp16":
             if any(types.get(x) in (None, T.FLOAT) for x in (*n.input, *n.output) if x):
                 raise ValueError(f"Unconverted FP16 data port at {n.name}")
@@ -507,7 +591,7 @@ def _verify_realization(source, model, decisions, report, types, by_name):
     # Storage is a physical count. Two projections may share both codes and scales.
     encoded = {item["codes"] for item in report["realized"] if "codes" in item}
     original = {src.input[1] for src, item in zip(source.graph.node, report["realized"]) if "codes" in item}
-    elements = {w.name: prod(w.dims) for w in source.graph.initializer if w.name in original}
+    elements = {k: prod(source_weights[k].dims) for k in original}
     report["storage"] = {"source_fp32_weight_bytes": 4 * sum(elements.values()),
                          "retained_fp32_weight_bytes": 4 * sum(size for name, size in elements.items() if name in weights),
                          "int8_code_bytes": sum(prod(weights[name].dims) for name in encoded),
@@ -543,30 +627,52 @@ def atomic_write(path, data):
 
 
 def write_json(path, data):
-    atomic_write(path, (json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode())
+    atomic_write(path, json_bytes(data))
 
 
-def convert_model(config, source=None, output=None, *, opset=None):
+def json_bytes(value):
+    return (json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode()
+
+
+def _analysis(m, result, cfg, report):
+    from itertools import islice
+    from .graphwise import graphwise, render_markdown
+    from .static_region import _backend_calibration, _source_batches
+    from .xslim_setting import XSlimSettingFactory
+
+    cal = cfg["calibration_parameters"]
+    settings = XSlimSettingFactory.from_json({"calibration_parameters": _backend_calibration(cal)})
+    feeds = _source_batches(m, settings, cal["input_parameters"], broadcast_single=cal.get("broadcast_single", False))
+    metrics = graphwise(m, result, feeds=islice(feeds, 16), report=report)
+    return metrics, render_markdown(metrics).encode()
+
+
+def convert_model(config, source=None, output=None, *, opset=None, config_path=None):
     cfg = read_config(config, opset=opset)
     if source is None:
         source = cfg["model_parameters"].get("onnx_model")
     path = _paths(cfg, source, output)
-    attachments = [path.with_suffix(f".{kind}.json") for kind in ("plan", "report")]
-    protected = [Path(config)] if isinstance(config, (str, Path)) else []
-    if isinstance(source, (str, Path)):
-        protected.append(Path(source))
-        header = onnx.load(str(source), load_external_data=False)
-        for w in header.graph.initializer:
-            protected.extend(Path(source).parent / v.value for v in w.external_data if v.key == "location")
-    for dest in [path, *attachments]:
-        if any(dest.resolve() == p.resolve() or (dest.exists() and p.exists() and dest.samefile(p))
-               for p in protected):
-            raise ValueError("Output aliases the input configuration, model or its weights")
-    m = read_model(source)
-    plan = plan_model(m, cfg)
-    result, report = apply_plan(m, plan, cfg)
-    write_json(attachments[0], plan)
-    write_json(attachments[1], report)
-    atomic_write(path, result.SerializeToString(deterministic=True))
-    return result, {"model": str(path), "plan": str(attachments[0]), "report": str(attachments[1]),
-                    "digest": plan["digest"], "runtime_precision": "unverified"}
+    plan_file, report_file = (path.with_suffix(f".{kind}.json") for kind in ("plan", "report"))
+    config_path = config_path or config
+    guard_outputs(source, [path, plan_file, report_file], config=config_path)
+    from .precision import _load_for_planning
+
+    m, large = _load_for_planning(source)
+    plan = plan_model(source if large else m, cfg)
+    if plan["static_regions"]:
+        guard_calibration(cfg, [path, plan_file, report_file, path.with_suffix(".analysis.md")])
+    with external_weights(source, path) if large else nullcontext() as external:
+        result, report = apply_plan(m, plan, cfg, external=external)
+        attachments = {plan_file: json_bytes(plan)}
+        if report.get("analysis") and report.get("calibration_used"):
+            analysis_file = path.with_suffix(".analysis.md")
+            metrics, attachments[analysis_file] = _analysis(m, result, cfg, report)
+            report["analysis"] = {"state": "complete", "source": "calibration", "file": analysis_file.name,
+                                  "metrics": metrics}
+        if large:
+            report["size_scope"] = "protobuf_only"
+        attachments[report_file] = json_bytes(report)
+        saved = save_model(result, path, source=source, config=config_path, attachments=attachments,
+                           external_data=cfg["model_parameters"].get("external_data", "auto"), external=external)
+    return read_header(path) if large else result, dict(saved, plan=str(plan_file), report=str(report_file),
+                                                       digest=plan["digest"], runtime_precision="unverified")

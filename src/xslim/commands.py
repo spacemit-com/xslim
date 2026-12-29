@@ -5,9 +5,9 @@ import json
 import sys
 from pathlib import Path
 
-from .mixed import convert_model, write_json
-from .policy import load_json, read_config
-from .precision import HALF_OPS, MAX_DYNAMIC_K, STATIC_OPS, inspect_model, plan_model
+from .mixed import write_json
+from .policy import PRESETS, load_json
+from .precision import HALF_OPS, MAX_DYNAMIC_K, STATIC_OPS, inspect_model
 
 
 class Parser(argparse.ArgumentParser):
@@ -19,6 +19,7 @@ def capabilities():
     import platform
     import onnx
     import onnxruntime as ort
+    from .static_domains import ACTIVATION_QDQ_OPS, INTEGER_DOMAIN_OPS
     from ._version import __version__
     from .precision_v3 import DEFAULT_OPSET, MAX_TARGET_OPSET, MIN_INT8_OPSET, MIN_TOKEN_OPSET, QUANT_MODES, WEIGHT_OPS
     return {
@@ -26,7 +27,7 @@ def capabilities():
         "runtime": {"python": platform.python_version(), "onnx": onnx.__version__,
                     "onnxruntime": ort.__version__, "architecture": platform.machine(),
                     "available_providers": ort.get_available_providers()},
-        "commands": ["capabilities", "torch capabilities", "inspect", "plan", "quantize", "validate",
+        "commands": ["capabilities", "torch capabilities", "inspect", "plan", "quantize", "validate", "optimize", "migrate", "repack",
                      "analyze", "search-local", "recipe", "knowledge"],
         "config_versions": [1, 2, 3],
         "workspace_versions": [{"goal": 1, "policy": 2, "patch": 1}, {"goal": 2, "policy": 3, "patch": 2}],
@@ -35,8 +36,12 @@ def capabilities():
                "per_token_min_opset": MIN_TOKEN_OPSET,
                "default_new_opset": DEFAULT_OPSET, "max_target_opset": MAX_TARGET_OPSET,
                "int8_min_opset": MIN_INT8_OPSET, "calibration": ["reference", "progressive"],
-               "requires": "standard floating ONNX, in-memory (<2 GB), no nested graphs or functions",
-               "analysis": ["sensitivity", "profiles"]},
+               "presets": list(PRESETS), "static_ppq": sorted(STATIC_OPS),
+               "integer_domain": sorted(INTEGER_DOMAIN_OPS), "activation_qdq": sorted(ACTIVATION_QDQ_OPS),
+               "whole_model": ["ppq", "ort", "float16", "optimizer", "standard"],
+               "disk_backed": ["dynamic_int8", "weight_only_int8", "fp32"],
+               "domain_policy": ["standard", "preserve"],
+               "analysis": ["sensitivity", "profiles", "graphwise"]},
         "recipe_capabilities": ["fp16", "local_replay"],
         "workspace_commands": ["prepare", "plan", "quantize", "resume", "status", "compare", "evaluate",
                                "benchmark", "analyze", "search-local", "finalize", "export", "replay", "verify"],
@@ -67,17 +72,48 @@ def execute(argv):
     if command == "capabilities":
         parser.parse_args(rest)
         return capabilities()
+    if command == "migrate":
+        from .migration import migrate, migrate_goal
+        group = parser.add_mutually_exclusive_group(required=True)
+        group.add_argument("-c", "--config", type=Path)
+        group.add_argument("--goal", type=Path)
+        parser.add_argument("--policy", type=Path, help="Restrict goal migration to this v2 policy")
+        parser.add_argument("--mode", choices=["compatible", "upgrade"], default="compatible")
+        parser.add_argument("-o", "--output", type=Path)
+        args = parser.parse_args(rest)
+        if (args.goal and args.mode != "compatible") or (args.policy and not args.goal):
+            raise ValueError("Use --policy with --goal and --mode with --config")
+        result = migrate_goal(args.goal, policy=args.policy) if args.goal else migrate(args.config, mode=args.mode)
+        if args.output:
+            if args.output.exists() or args.output.is_symlink():
+                raise ValueError("Choose a new migration output path")
+            write_json(args.output, result)
+        return result
+    if command in ("repack", "optimize"):
+        from .onnx import _convert, _optimize_config, repack
+        parser.add_argument("-i", "--input", required=True)
+        parser.add_argument("-o", "--output", required=True)
+        parser.add_argument("--external-data", choices=["auto", "inline", "external"], default="auto")
+        if command == "optimize":
+            parser.add_argument("--opset", type=int)
+            parser.add_argument("--domain-policy", choices=["standard", "preserve", "spacemit"], default="standard")
+        args = parser.parse_args(rest)
+        if command == "repack":
+            return repack(args.input, args.output, external_data=args.external_data)
+        return _convert(args.input, _optimize_config(args.domain_policy), args.output, opset=args.opset,
+                        external_data=args.external_data)[1]
     if command == "validate":
         parser.add_argument("-i", "--input", required=True, type=Path, help="Exported ONNX model")
         parser.add_argument("--sample", type=Path, action="append", default=[],
                             help="Preprocessed NPY or named NPZ input. Repeat for multiple cases.")
         parser.add_argument("--ep-lib", type=Path, help="SpacemiT EP shared library (requires --sample)")
         parser.add_argument("--cpu-fallback", choices=["report", "forbid"], default="report")
+        parser.add_argument("--x64-quant-precision", action="store_true")
         parser.add_argument("--optimization-level", choices=["disabled", "basic", "extended", "all"], default="all")
         args = parser.parse_args(rest)
         from .validation import validate_model
         return validate_model(args.input, args.sample, ep_lib=args.ep_lib, cpu_fallback=args.cpu_fallback,
-                              optimization_level=args.optimization_level)
+                              optimization_level=args.optimization_level, x64_quant_precision=args.x64_quant_precision)
     if command == "inspect":
         parser.add_argument("-i", "--input", required=True)
         parser.add_argument("-o", "--output")
@@ -90,22 +126,40 @@ def execute(argv):
         return result
     workspace = any(arg == "--workspace" or arg.startswith("--workspace=") for arg in rest)
     if command in ("analyze", "search-local") and not workspace:
+        if command == "analyze" and not any(arg.split("=")[0] == "--request" for arg in rest):
+            from .onnx import analyze
+            parser.add_argument("-i", "--input", required=True)
+            parser.add_argument("-q", "--candidate", required=True)
+            parser.add_argument("--sample", type=Path, action="append", default=[])
+            parser.add_argument("--data-list", type=Path)
+            parser.add_argument("--report", type=Path)
+            parser.add_argument("-o", "--output", help="New Markdown file. Use --request for local replay analysis.")
+            args = parser.parse_args(rest)
+            if args.data_list:
+                args.sample.extend(args.data_list.parent / x.strip() for x in args.data_list.read_text().splitlines()
+                                   if x.strip())
+            return analyze(args.input, args.candidate, samples=args.sample, output=args.output,
+                           report=load_json(args.report) if args.report else None)
         from .calibration_v2 import run_analysis, run_search
         parser.add_argument("--request", type=Path, required=True)
         args = parser.parse_args(rest)
         fn = run_analysis if command == "analyze" else run_search
         return fn(load_json(args.request), base_dir=args.request.resolve().parent)
     if command in ("plan", "quantize") and not workspace:
-        parser.add_argument("-c", "--config", required=True)
+        from .onnx import _convert, plan
+        group = parser.add_mutually_exclusive_group(required=True)
+        group.add_argument("-c", "--config")
+        group.add_argument("--preset", choices=PRESETS)
         parser.add_argument("-i", "--input")
         parser.add_argument("--opset", type=int, help="Override the policy target opset")
         if command == "quantize":
             parser.add_argument("-o", "--output")
+            parser.add_argument("--external-data", choices=["auto", "inline", "external"])
         args = parser.parse_args(rest)
         if command == "quantize":
-            return convert_model(args.config, args.input, args.output, opset=args.opset)[1]
-        cfg = read_config(args.config, opset=args.opset)
-        return plan_model(args.input or cfg["model_parameters"].get("onnx_model"), cfg)
+            return _convert(args.input, args.config, args.output, opset=args.opset, preset=args.preset,
+                            external_data=args.external_data)[1]
+        return plan(args.input, args.config, opset=args.opset, preset=args.preset)
     from .workspace import run
     return run(command, parser, rest)
 

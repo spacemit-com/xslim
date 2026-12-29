@@ -499,3 +499,9 @@ SNR = 量化误差的能量 / 原始信号的能量。**SNR 越高，该 Tensor 
 ### 在 x86 上核对 INT8 点积
 
 部分不支持 VNNI 的 x86 CPU 在计算 U8 × S8 时会对中间的成对乘积和做饱和处理，即使最终结果能用 INT32 表示，也可能出现偏差。请用相同输入与独立参考结果对照。在 ORT 1.31.1 中，可以单独建立 CPU 会话并将 `session.x64quantprecision` 设为 `1`，再次检查模型加载和输出。该改写可能与共享权重的初始化器冲突。XSlim 保留运行时默认值，请随结果记录实际会话选项。
+
+### 解读逐层分析
+
+独立的 [ONNX 入口](frontends_zh.md) 可在 V3 静态转换后用最多 16 个校准批次自动生成报告。独立诊断可运行 `xslim analyze -i model.onnx -q q.onnx --report q.report.json --sample tuning.npy -o layers.md --json`。比较 MSE、余弦相似度、信噪比或范围直方图前，检查省略项、样本数和零参考情形。调整策略后用独立数据复测任务指标，并记录优化级别、执行提供程序和 CPU 回退。
+
+逐 Tensor 的 DynamicQuantizeLinear 要求激活的正负跨度可以用 FP32 表示。正负极值都有限但结果出现非有限数时，可在 `granularity=per_tensor` 下尝试 `activation.safe_range=true`。额外缩放可能改变融合，需要复测精度和延迟。在 x86-64 上使用 `xslim validate --x64-quant-precision` 显式请求 ORT 精度选项。保留关闭该选项的对照，并验证共享权重和部署会话兼容性。

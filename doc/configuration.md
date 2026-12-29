@@ -350,7 +350,7 @@ Weights use symmetric quantization per output channel. Activation inputs use per
 <a id="v3"></a>
 ## Migrating to precision policy 3
 
-Keep an unversioned configuration for the original dispatch or use `schema_version: 2` for a single INT8 route. The CLI flags `--dynq` and `--fp16` retain legacy behavior. Legacy global level 3 uses the ORT adapter and can rewrite Gemm, Attention or LSTM and quantize other weights. Its local level 3 preserves adjustable floating operations. Neither maps automatically to v3. Keep a 2.x environment for exact historical comparisons.
+Use the [ONNX frontend and migration tools](frontends.md) to read old configurations or create v3 files. Direct v2 reads preserve the existing plan format. The `--dynq` and `--fp16` aliases still select whole-model backends. Keep a 2.x environment for exact historical comparisons.
 
 Use `schema_version: 3` with a [precision policy](../src/xslim/precision-policy-v3.schema.json). The top-level fields and file-relative paths follow v2. Remove `int8_mode` and replace bare `int8` with a named profile. The built-ins are `fp32`, `fp16` and `preserve`. The last retains the source operation and port types. An FP32 lock does not undo upstream rounding.
 
@@ -358,13 +358,13 @@ Use `schema_version: 3` with a [precision policy](../src/xslim/precision-policy-
 |---|---|---|
 | `dynamic_int8` | MatMul or Gemm with a constant FP32 matrix B and logical K ≤ 66311 | Dynamic UINT8 activations per tensor or per token, symmetric INT8 weights |
 | `weight_only_int8` | Conv, Gemm, MatMul with a matrix weight, ungrouped ConvTranspose | INT8 initializers and standard DQ, floating computation |
-| `static_int8` | v2 static regions, including Conv, MatMul, Add and Relu | v2 activation, weight and bias fields, standard QDQ |
+| `static_int8` | PPQ regions, integer-domain propagation and activation QDQ around floating operators | Activation, weight, bias and calibration settings checked per operator |
 
 Dynamic profiles accept `activation.granularity` with `per_tensor` (default) or `per_token`. They do not accept static activation calibration fields or bias quantization. Weight-only profiles accept only `weight` options. Default `dtype` is `int8`, `symmetric` is true and `granularity` is `per_channel` along the stored output-channel axis. Use `per_tensor` for a scalar scale. Overridable weights cannot be frozen. Static profiles retain PPQ defaults when fields are omitted.
 
 Rules match the original graph. IDs and unique names outrank subgraphs, which outrank structural filters and then operator types. All matching `allowed` lists intersect by profile name. Locked rules participate at every priority. Conflicts, unmatched rules and unsupported explicit choices fail. Only the default follows `fallback` in order. Calibration is consumed only for selected static regions. `reference` uses the floating baseline. `progressive` observes actual converted predecessors and side paths.
 
-Use a floating standard model below 2 GB without nested graphs, local functions, sparse initializers or training graphs. Remove existing QDQ before selecting a new source, or start from the original float model. For old private domains, functions and large external models keep the legacy path. New graphs built with `xslim.make_onnx_model` default to 26. Existing v3 models keep their source opset, raised to at least 13 for INT8. `model_parameters.opset` is exact. The ORT 1.31.1 target ceiling is 26 and the IR ceiling is 13. Preview opsets require explicit, supported conversion. Omitting the target never silently downgrades. Direct legacy conversion helpers retain their default argument 24. V2 keeps its prior version logic.
+Use standard floating models by default. Existing private domains and functions can be explicitly preserved. Dynamic and weight-only INT8 can stream large external weights. See [deployment boundaries](frontends.md). New graphs built with `xslim.make_onnx_model` default to 26. Existing v3 models keep their source opset, raised to at least 13 for INT8. `model_parameters.opset` is exact. The ORT 1.31.1 target ceiling is 26 and the IR ceiling is 13. Preview opsets require explicit, supported conversion. Omitting the target never silently downgrades. Direct legacy conversion helpers retain their default argument 24. V2 keeps its prior version logic.
 
 ### Dynamic profiles in 3.0
 

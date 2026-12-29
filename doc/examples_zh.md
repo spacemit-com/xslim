@@ -396,10 +396,8 @@ xslim quantize -c float.json -o converted.onnx --json
 
 ```python
 import torch
-from xslim.torch import prepare
-from xslim.torch.pt2e import XSlimQuantizer
-from torchao.quantization.pt2e import disable_observer, move_exported_model_to_eval
-from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e
+from xslim.torch import XSlimQuantizer, prepare, convert
+from torchao.quantization.pt2e import disable_observer
 
 def int8(model, example, calibration, train=None):
     qat = train is not None
@@ -411,8 +409,7 @@ def int8(model, example, calibration, train=None):
     if qat:
         prepared.apply(disable_observer)
         train(prepared)
-        move_exported_model_to_eval(prepared)
-    return convert_pt2e(prepared), quantizer.decisions
+    return convert(prepared), quantizer.decisions
 ```
 
 卷积（包括分组和深度卷积）与全连接使用有符号 INT8。权重按输出通道对称量化，激活按张量仿射量化，范围均为 [-128, 127]。偏置和图输入输出保留浮点。残差加法与分叉输出不强制共享参数。用 `exclude_modules=("classifier",)` 排除一个模块及子模块。检查 `decisions` 确认标注命中，实际执行精度还需 profiling。
@@ -436,31 +433,30 @@ for x, labels in train_loader:
     loss = torch.nn.functional.cross_entropy(prepared(x), labels)
     loss.backward()
     optimizer.step()
-move_exported_model_to_eval(prepared)
-converted = convert_pt2e(prepared)
+converted = convert(prepared)
 ```
 
 将 `qparam_update` 改为 `"frozen"` 即可冻结步长，普通网络权重仍会训练。在创建优化器之前必须调用一次 `initialize_qat`，原地切换伪量化并注册 LSQ 步长。只调用 `disable_observer` 不会完成这个切换。不要再次启用已冻结的观察器。保存恢复时，先在目标模型上完成相同阶段的初始化，再加载同策略的训练状态。
 
 ### 导出 W4A8 和 W4A4
 
-沿用上面的导入，把 activation_bits 改成 8 即可使用 W4A8。QAT 按前面的训练流程传入相同位宽，校准后调用 `initialize_qat`，只能在 `convert_pt2e` 后导出。
+沿用上面的导入，把 activation_bits 改成 8 即可使用 W4A8。QAT 按前面的训练流程传入相同位宽，校准后调用 `initialize_qat`，只能在 `convert` 后导出。
 
 ```python
-from xslim.torch.pt2e import XSlimQuantizer, export_onnx
+from xslim.torch import XSlimQuantizer, export_onnx
 
 q = XSlimQuantizer(weight_bits=4, activation_bits=4)
 p = prepare(model.eval(), (example,), quantizer=q)
 with torch.no_grad():
     for x in calibration:
         p(x)
-converted = convert_pt2e(p)
+converted = convert(p)
 export_onnx(converted, (example,), "w4a4.onnx", input_names=["image"])
 ```
 
 PyTorch 用 INT8 张量保存 4 位码。普通 torch.onnx.export 可能丢失 A4 限幅。此处的 `export_onnx` 读取转换图中的实际范围，对 W4 使用 opset 21，将权重和相关零点编码成 INT4，A4 的 Q/DQ 也用 INT4 零点。W8A8 继续用 opset 18。当前支持单文件、静态、同位宽策略的转换图。输出路径必须未被占用。
 
-ORT 1.24.3 CPU 上的 W4A4 模型建议显式使用下方优化级别。默认高级优化可能把 INT4 传播至不支持的池化算子，或在 Clip 融合时报错。实际内核精度须通过 profiling 确认。在 XSlim 对比中还应禁用偏置重写以保留原始 FP32 偏置。下方代码与本次实验的 CPU 评测设置一致。
+ORT 1.31.1 CPU 上的 W4A4 模型建议显式使用下方优化级别。默认高级优化可能把 INT4 传播至不支持的池化算子，或在 Clip 融合时报错。实际内核精度须通过 profiling 确认。在 XSlim 对比中还应禁用偏置重写以保留原始 FP32 偏置。下方代码与本次实验的 CPU 评测设置一致。
 
 ```python
 import onnxruntime as ort
@@ -488,9 +484,9 @@ xslim quantize -c samples/v3/dynamic.json -i model.onnx -o output/dynamic.onnx -
 
 ```python
 import xslim
-plan = xslim.plan_model("model.onnx", "samples/v3/dynamic.json")
+plan = xslim.onnx.plan("model.onnx", "samples/v3/dynamic.json")
 print(plan["coverage"], plan["target_opset"])
-xslim.quantize_onnx_model("samples/v3/dynamic.json", "model.onnx", "output/python.onnx")
+xslim.onnx.quantize("model.onnx", "samples/v3/dynamic.json", "output/python.onnx")
 ```
 
 使用[混合样例](../samples/v3/mixed.json)时，将 JSON 复制到分类模型旁。示例要求输入名为 `image`，图中包含 Conv、常量 B 的 MatMul、Gemm 和 Add。将预处理后的 NPY 放在 `data/` 下，文件相对路径按行写入 `data/calibration.txt`。按实际模型调整规则与名称，执行 `xslim quantize -c mixed.json -o mixed.onnx --json`。查看 `mixed.plan.json` 中的决策和 `mixed.report.json` 中的实际算子、INT8 编码存储与校准证据。另见 [Agent 示例](agent_workflow_zh.md#v3)。

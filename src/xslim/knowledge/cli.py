@@ -92,16 +92,8 @@ def _recipe(argv):
     route = args.route or allowed.pop()
     policy = expand_recipes(data, route, selected, capabilities=caps)
     if args.policy_version == 3:
-        policy.pop("int8_mode")
-        if route != "none":
-            policy["profiles"] = {route: {"mode": route + "_int8"}}
-            for item in [policy, *policy.get("rules", [])]:
-                for key in ("default", "use"):
-                    if item.get(key) == "int8":
-                        item[key] = route
-                for key in ("fallback", "allowed"):
-                    if key in item:
-                        item[key] = [route if t == "int8" else t for t in item[key]]
+        from ..migration import from_v2
+        policy = from_v2(policy)
     return {"schema_version": args.policy_version, "precision_policy": policy}
 
 

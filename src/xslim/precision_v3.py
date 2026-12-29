@@ -23,18 +23,18 @@ def make_onnx_model(graph, *, opset=DEFAULT_OPSET, **kwargs):
     return onnx.helper.make_model(graph, opset_imports=[onnx.helper.make_opsetid("", opset)], **kwargs)
 
 
-def source_opset(model):
+def source_opset(model, *, preserve=False):
     versions = [o.version for o in model.opset_import if o.domain in ("", "ai.onnx")]
     if len(versions) != 1 or versions[0] < 1:
         raise ValueError("OPSET: expected one valid source ai.onnx import")
     if not 0 < model.ir_version <= 13:
         raise ValueError(f"UNSUPPORTED_IR: {model.ir_version}")
     for node in model.graph.node:
-        if node.domain not in ("", "ai.onnx"):
+        if not preserve and node.domain not in ("", "ai.onnx"):
             raise ValueError(f"UNSUPPORTED_DOMAIN: {node.domain}::{node.op_type} at {node.name}")
-        if any(a.type in (a.GRAPH, a.GRAPHS) for a in node.attribute):
+        if not preserve and any(a.type in (a.GRAPH, a.GRAPHS) for a in node.attribute):
             raise ValueError("UNSUPPORTED_REGION: nested graphs require capture analysis")
-    if model.functions or model.training_info or model.graph.sparse_initializer:
+    if (model.functions and not preserve) or model.training_info or model.graph.sparse_initializer:
         raise ValueError("UNSUPPORTED_REGION: expand local functions, training graphs or sparse initializers first")
     return versions[0]
 
@@ -100,10 +100,12 @@ def _applicable(node, spec, choices, types, constants, overridable):
         if mode == "fp32" and any(types.get(x) in (T.FLOAT16, T.BFLOAT16, T.DOUBLE) for x in (*node.input, *node.output)):
             return False
         return mode == "preserve" or mode in choices["none"]
+    if node.domain not in ("", "ai.onnx"):
+        return False
     if mode == "static_int8":
         if "int8" not in choices["static"]:
             return False
-        validate_static_profile(node, dict(spec, mode="int8"), constants, overridable)
+        validate_static_profile(node, dict(spec, mode="int8"), constants, overridable, v3=True)
         return True
     if mode == "dynamic_int8":
         return choices["dynamic"]
@@ -147,11 +149,16 @@ def resolve(node, policy, matches, choices, types, constants, overridable):
             if token in reasons:
                 raise ValueError(f"UNSUPPORTED: {node.name} {sources} {token}: {reasons[token]}")
             raise ValueError(f"LOCK_CONFLICT: {node.name} {sources}, allowed: {sorted(allowed)}")
-    elif choices["none"] == ["preserve"]:
+    elif choices["none"] == ["preserve"] or node.domain not in ("", "ai.onnx"):
         token, sources, locked = "preserve", [], True
     else:
         sources = []
-        token = next((p for p in [policy["default"], *policy.get("fallback", [])] if p in allowed), None)
+        scope = policy.get("static_scope")
+        protected = ((scope == "dense" and node.op_type not in WEIGHT_OPS) or
+                     (scope == "balanced" and node.op_type in {"Add", "Mul", "Sub", "Sigmoid"}
+                      and not any(x in constants for x in node.input)))
+        token = next((p for p in [policy["default"], *policy.get("fallback", [])]
+                      if p in allowed and not (protected and specs[p]["mode"] == "static_int8")), None)
         if not token:
             raise ValueError(f"UNSUPPORTED: default for {node.name or node.op_type}, available: {sorted(allowed)}")
         if token != policy["default"]:
@@ -194,6 +201,12 @@ def describe_plan(decisions, regions, types, constants, source, cfg):
             incoming = {region}
         ancestry.append(incoming)
     calibration = bool(regions)
+    total = sum(n["conv_weight_elements"] for n in decisions)
+    covered = sum(n["conv_weight_elements"] for n in decisions if n["precision"] == "static_int8")
+    quantized = sum(counts[m] for m in QUANT_MODES)
+    policy = cfg["precision_policy"]
+    requested = {policy["default"], *policy.get("fallback", []), *(r["use"] for r in policy.get("rules", []))}
+    empty = not quantized and requested.intersection(policy.get("profiles", {}))
     granularity = Counter(n["profile"]["activation"]["granularity"] for n in decisions
                           if n["precision"] == "dynamic_int8")
     return {
@@ -203,6 +216,9 @@ def describe_plan(decisions, regions, types, constants, source, cfg):
         "static_regions": regions, "region_dependencies": [sorted(v) for v in dependencies],
         "calibration_required": calibration, "boundaries": boundaries,
         "coverage": {**{mode: counts[mode] for mode in (*QUANT_MODES, *FLOAT_MODES)},
+                     "int8_nodes": quantized - counts["weight_only_int8"], "conv_weight_elements": total,
+                     "int8_conv_weight_elements": covered, "conv_weight_fraction": covered / total if total else None,
+                     "status": "no_int8_target" if empty else "planned",
                      "weight_elements": {m: sum(prod(constants[w].dims) for w in names)
                                          for m, names in weights.items()}},
     }

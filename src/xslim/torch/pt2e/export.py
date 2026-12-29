@@ -7,6 +7,8 @@ import onnx
 from onnx import TensorProto, numpy_helper
 import torch
 
+_DYNAMIC_SHAPES = "xslim_dynamic_shapes"
+
 
 def _precision(model):
     """Use the declared FX bounds, never infer bit width from sampled codes."""
@@ -97,16 +99,31 @@ def _pack_int4(model, activation_bits):
     return model
 
 
-def export_onnx(converted, example_inputs, path, *, input_names=None, output_names=None):
-    """Save a converted XSlim PT2E model as a single, checked ONNX file."""
+def _symbolic_inputs(converted):
+    inputs = []
+    for node in converted.graph.nodes:
+        value = node.meta.get("val")
+        if node.op == "placeholder" and isinstance(value, torch.Tensor):
+            inputs.append([axis for axis, size in enumerate(value.shape) if isinstance(size, torch.SymInt)])
+    return inputs
+
+
+def export_onnx(converted, example_inputs, path, *, input_names=None, output_names=None, dynamic_shapes=None):
+    """Export one checked PT2E graph, inheriting dynamic_shapes from XSlim preparation by default."""
     path = Path(path)
     if path.exists() or path.is_symlink():
         raise FileExistsError(path)
     weight_bits, activation_bits = _precision(converted)
+    if dynamic_shapes is None:
+        dynamic_shapes = converted.meta.get(_DYNAMIC_SHAPES)
+    symbolic = _symbolic_inputs(converted)
+    if any(symbolic) and dynamic_shapes is None:
+        raise ValueError("Provide dynamic_shapes for a symbolic model captured outside xslim.torch.prepare")
     program = torch.onnx.export(
         converted,
         example_inputs,
         dynamo=True,
+        dynamic_shapes=dynamic_shapes,
         opset_version=21 if weight_bits == 4 else 18,
         external_data=False,
         verbose=False,
@@ -114,6 +131,14 @@ def export_onnx(converted, example_inputs, path, *, input_names=None, output_nam
         output_names=output_names,
     )
     model = program.model_proto
+    if any(symbolic):
+        if len(model.graph.input) != len(symbolic):
+            raise ValueError("Export changed the number of dynamic model inputs")
+        for port, axes in zip(model.graph.input, symbolic):
+            dims = port.type.tensor_type.shape.dim
+            for axis in axes:
+                if axis >= len(dims) or not dims[axis].dim_param:
+                    raise ValueError(f"Export lost dynamic dimension {axis} of {port.name}")
     if weight_bits == 4:
         _pack_int4(model, activation_bits)
     onnx.checker.check_model(model, full_check=True)

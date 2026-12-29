@@ -2,6 +2,8 @@
 
 中文 | [English](README.md)
 
+[两个量化入口、V3 预设和旧配置迁移](../doc/frontends_zh.md)
+
 本目录包含 XSlim 的可运行量化示例。
 
 ## 准备工作

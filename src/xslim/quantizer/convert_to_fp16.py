@@ -175,7 +175,7 @@ def convert_to_fp16_onnx_model(
                                "Range",
                                "CumSum"}
 
-    _op_block_list = list(default_ignore_op_types or set(ignore_op_types_list))
+    _op_block_list = list(default_ignore_op_types | set(ignore_op_types_list))
 
     try:
         if is_large_model(model_opt):

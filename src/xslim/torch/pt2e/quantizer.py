@@ -1,5 +1,6 @@
 """XSlim static signed W8A8, W4A8 and W4A4 policies for TorchAO PT2E."""
 
+import ast
 from collections.abc import Iterable
 from operator import attrgetter
 from typing import Optional
@@ -49,12 +50,35 @@ def _specs(is_qat, weight_bits, activation_bits):
     )
 
 
+def _wrapped_path(expr):
+    # Strict export of a root container can leave getattr(L['fn'], '0')
+    # instead of an FQN. Only decode attribute/index access, never evaluate FX metadata.
+    if isinstance(expr, ast.Attribute):
+        prefix = _wrapped_path(expr.value)
+        return prefix if expr.attr == "_modules" else [*prefix, expr.attr]
+    if isinstance(expr, ast.Subscript) and isinstance(expr.slice, ast.Constant):
+        if isinstance(expr.value, ast.Name) and expr.value.id == "L" and expr.slice.value == "fn":
+            return []
+        return [*_wrapped_path(expr.value), str(expr.slice.value)]
+    if (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "getattr"
+            and len(expr.args) == 2 and isinstance(expr.args[1], ast.Constant)):
+        return [*_wrapped_path(expr.args[0]), str(expr.args[1].value)]
+    raise ValueError("Unrecognized strict export module path")
+
+
 def _module_path(node: Node) -> str:
+    # Tied layers can share a single get_attr. The call site still identifies each layer.
+    stack = node.meta.get("nn_module_stack", {})
+    if stack:
+        path = next(reversed(stack.values()))[0]
+        if "L['fn']" in path:
+            return ".".join(_wrapped_path(ast.parse(path, mode="eval").body))
+        if path:
+            return path
     weight = node.args[1]
     if weight.op == "get_attr" and weight.target.endswith(".weight"):
         return weight.target.removesuffix(".weight")
-    stack = node.meta.get("nn_module_stack", {})
-    return next(reversed(stack.values()))[0] if stack else ""
+    return ""
 
 
 def _check_qat_batch_norm(node: Node) -> None:

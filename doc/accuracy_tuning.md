@@ -499,3 +499,9 @@ Compare reference calibration against progressive calibration when a static regi
 ### Checking INT8 products on x86
 
 On some x86 CPUs without VNNI, a U8 × S8 kernel can saturate intermediate pairs even when the final INT32 result fits. Compare the same input against an independent reference. In ORT 1.31.1, try setting `session.x64quantprecision` to `1` on a separate CPU session and verify loading and outputs again. This rewrite can conflict with shared weight initializers. XSlim leaves the runtime default unchanged. Record the session settings with the result.
+
+### Interpret layer diagnostics
+
+The standalone [ONNX frontend](frontends.md) can use up to 16 calibration batches for an automatic report on a v3 static conversion. For a separate diagnostic run, use `xslim analyze -i model.onnx -q q.onnx --report q.report.json --sample tuning.npy -o layers.md --json`. Inspect the omitted tensors, sample counts and zero-reference cases before comparing MSE, cosine similarity, SNR or range histograms. Recheck any proposed changes on the original task with independent inputs. Record optimization level, providers and CPU fallback for each candidate.
+
+Per-tensor DynamicQuantizeLinear assumes the signed activation span fits FP32. If finite inputs near both limits produce nonfinite results, try `activation.safe_range=true` with `granularity=per_tensor`. Compare both accuracy and latency because the extra scaling can change fusion. On x86-64, `xslim validate --x64-quant-precision` explicitly requests ORT's precision setting. Keep a control run without the flag. Verify shared weights and deployment session support before adopting it.

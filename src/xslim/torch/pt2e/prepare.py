@@ -1,6 +1,7 @@
 """Guard the TorchAO 0.13 Conv-BN rewrite before it edits the exported graph."""
 
 from collections import Counter
+from copy import deepcopy
 from operator import attrgetter
 
 import torch
@@ -8,6 +9,7 @@ from torchao.quantization.pt2e import FakeQuantizeBase, ObserverBase
 from torchao.quantization.pt2e.quantize_pt2e import prepare_pt2e, prepare_qat_pt2e
 from torchao.quantization.pt2e.utils import _fuse_conv_bn_, _is_bn_node, _is_conv_or_conv_transpose_node
 
+from .export import _DYNAMIC_SHAPES
 from .quantizer import _PTQ_FOR_QAT, XSlimQuantizer
 
 
@@ -31,6 +33,12 @@ def _validate_folding(graph, frozen):
         for arg in conv.args[1:3]:
             if arg is not None and (arg.op != "get_attr" or uses[id(attrgetter(arg.target)(graph))] != 1):
                 raise ValueError(f"{conv.name}: folding requires unshared weight and bias parameters")
+        if len(conv.args) < 3 or conv.args[2] is None:
+            # TorchAO 0.13 registers the fused bias at <weight_target>_bias.
+            target = conv.args[1].target + "_bias"
+            owner, _, field = target.rpartition(".")
+            if hasattr(graph.get_submodule(owner), field):
+                raise ValueError(f"{conv.name}: folding would overwrite existing attribute {target}")
 
 
 def prepare_model(model, example_inputs, quantizer, freeze_bn, dynamic_shapes):
@@ -62,6 +70,9 @@ def prepare_model(model, example_inputs, quantizer, freeze_bn, dynamic_shapes):
         for m in restore:
             m.train()
     _validate_folding(graph, frozen=freeze_bn or not quantizer.is_qat or quantizer.qparam_init == "ptq")
+    if dynamic_shapes is not None:
+        # TorchAO propagates graph metadata through preparation and conversion.
+        graph.meta[_DYNAMIC_SHAPES] = deepcopy(dynamic_shapes)
     if quantizer.qparam_init == "ptq":
         # Prepare just one observer graph. initialize_qat will reuse its exact
         # edge identities and folded weights, without matching ONNX node names.

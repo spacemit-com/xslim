@@ -2,6 +2,8 @@
 
 [中文版](README_zh.md) | English
 
+[Quantization frontends, v3 presets and migration](frontends.md)
+
 XSlim provides post-training quantization for floating-point ONNX models on SpacemiT hardware. Convert a model with a JSON policy through the Python API or CLI, or ask an agent to tune within accuracy, latency and budget constraints.
 
 ## Start here

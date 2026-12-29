@@ -1,6 +1,40 @@
 """Native PyTorch integration. ONNX commands keep TorchAO imports lazy."""
 
 
+__all__ = ["prepare", "convert", "export_onnx", "XSlimQuantizer", "capabilities"]
+
+
+def __getattr__(name):
+    if name in {"XSlimQuantizer", "export_onnx"}:
+        from . import pt2e
+
+        return getattr(pt2e, name)
+    raise AttributeError(name)
+
+
+def convert(prepared):
+    """Convert a calibrated PTQ or trained QAT graph to eval-mode PT2E Q/DQ."""
+    import torch
+    from torchao.quantization.pt2e import ObserverBase, move_exported_model_to_eval
+    from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e
+
+    from .pt2e.quantizer import _PTQ_FOR_QAT
+
+    if not isinstance(prepared, torch.fx.GraphModule):
+        raise TypeError("Expected a prepared PT2E graph")
+    if _PTQ_FOR_QAT in prepared.meta:
+        raise ValueError("Call quantizer.initialize_qat before training and conversion")
+    # TorchAO otherwise emits default scales when the observer has not seen data.
+    observers = [m for m in prepared.modules() if isinstance(m, ObserverBase)]
+    if not observers:
+        raise ValueError("Expected a prepared graph with observers")
+    for observer in observers:
+        lo, hi = observer.min_val, observer.max_val
+        if not lo.numel() or not (torch.isfinite(lo) & torch.isfinite(hi) & (lo <= hi)).all():
+            raise ValueError("Run calibration or training before conversion")
+    return convert_pt2e(move_exported_model_to_eval(prepared))
+
+
 def prepare(model, example_inputs, *, quantizer, freeze_bn=False, dynamic_shapes=None):
     """Capture an FP32 module and prepare it for XSlim PTQ or QAT.
 

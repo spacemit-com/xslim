@@ -350,7 +350,7 @@ PTQ 初始化使用 `xslim.torch.prepare` 和校准后的 `quantizer.initialize_
 <a id="v3"></a>
 ## 迁移到 v3 精度策略
 
-不带版本的配置沿用旧入口，`schema_version: 2` 保持单条 INT8 路线。`--dynq`、`--fp16` 仍走旧实现。旧全局 level 3 通过 ORT 适配器改写部分 Gemm、Attention、LSTM 和投影，还可能单独压缩其他权重。局部 level 3 让可调整的运算保留浮点。二者均不自动映射到 v3。精确复现旧结果时保留 2.x 环境。
+使用 [ONNX 入口与迁移工具](frontends_zh.md) 读取旧配置或生成 V3 文件。直接读取 v2 保留原计划格式。旧版 `--dynq` 和 `--fp16` 仍走整图后端。精确复现历史环境请保留原 2.x 依赖。
 
 新配置使用 `schema_version: 3` 和 [精度策略](../src/xslim/precision-policy-v3.schema.json)，顶层字段和相对路径解析沿用 v2。去掉 `int8_mode`，将裸 `int8` 换成命名 profile。内置 `fp32`、`fp16` 和 `preserve`。后者保留原操作及端口类型。锁定 FP32 无法消除上游的舍入误差。
 
@@ -358,13 +358,13 @@ PTQ 初始化使用 `xslim.torch.prepare` 和校准后的 `quantizer.initialize_
 |---|---|---|
 | `dynamic_int8` | B 为 FP32 常量矩阵且逻辑 K ≤ 66311 的 MatMul 或 Gemm | 运行时按张量或逐 Token 量化 UINT8 激活，对称 INT8 权重 |
 | `weight_only_int8` | Conv、Gemm、二维权重 MatMul、无分组 ConvTranspose | INT8 常量经标准 DQ 恢复，浮点计算 |
-| `static_int8` | v2 静态区域，包括 Conv、MatMul、Add 和 Relu | 沿用 v2 的激活、权重和偏置字段，输出标准 QDQ |
+| `static_int8` | PPQ 计算区域、整数域传播与浮点算子边界 QDQ | 激活、权重、偏置和校准，按算子校验 |
 
 动态 profile 的 `activation.granularity` 可选 `per_tensor`（默认）或 `per_token`，不接受静态校准或偏置量化选项。仅权重 profile 只接受 `weight` 选项。默认 `dtype` 为 `int8`、`symmetric` 为 true、`granularity` 为 `per_channel`，按存储布局的输出通道量化。改为 `per_tensor` 可使用标量尺度。可覆盖权重不能当常量冻结。静态选项省略时沿用 PPQ 默认策略。
 
 规则绑定原图。节点 ID 和唯一名称优先，其次为子图、结构条件、算子类型。所有命中规则的 `allowed` 按 profile 名取交集，锁定规则始终参与决策。规则冲突、空匹配、显式选择不支持时均报错。仅默认策略能按 `fallback` 顺序回退。存在已选静态区域时才读取校准样本。`reference` 使用浮点基线，`progressive` 使用已转换前驱和旁路的实际输出。
 
-v3 支持小于 2 GB 的标准浮点图，暂不接受嵌套图、局部函数、稀疏初始化器、训练图和已量化输入。请从原始浮点模型开始。含私有域、函数或大型外部权重的旧模型保留兼容入口。`xslim.make_onnx_model` 新建图默认使用 26。v3 处理已有图时保留源 opset，使用 INT8 时至少为 13。`model_parameters.opset` 指定精确版本，ORT 1.31.1 的目标上限为 26，IR 上限为 13。预览版本须显式请求且能够完成转换，默认不降级。直接调用旧转换函数时默认实参仍为 24，v2 沿用原版本规则。
+默认使用标准浮点图。局部函数和私有域可显式保留，动态及仅权重 INT8 支持外置大模型，具体限制见[部署边界](frontends_zh.md)。`xslim.make_onnx_model` 新建图默认使用 26。v3 处理已有图时保留源 opset，使用 INT8 时至少为 13。`model_parameters.opset` 指定精确版本，ORT 1.31.1 的目标上限为 26，IR 上限为 13。预览版本须显式请求且能够完成转换，默认不降级。直接调用旧转换函数时默认实参仍为 24，v2 沿用原版本规则。
 
 ### 3.0 动态策略迁移
 

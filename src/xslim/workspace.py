@@ -79,6 +79,9 @@ def prepare(path):
     for split in ("calibration", "tuning", "validation", "labels", "annotations"):
         if goal["inputs"].get(split):
             goal["inputs"][split] = str((base / goal["inputs"][split]).resolve())
+    from .model_io import is_large_model
+    if is_large_model(goal["model"]):
+        raise ValueError("UNSUPPORTED_MODEL: use standalone conversion for disk-backed models")
     profile = inspect_model(goal["model"])
     identity = _data_identity(goal)
     state = {"run_id": uuid4().hex, "goal_digest": digest(goal), "data": identity, "source": profile["fingerprint"],
@@ -144,6 +147,8 @@ def _patch(root, state, patch):
 
 def _plan(root, state, goal, args):
     cfg = _patch(root, state, load_json(args.patch)) if args.patch else read_config(args.config)
+    if cfg["model_parameters"].get("external_data") == "external":
+        raise ValueError("Workspace bundles require inline artifacts. Repack the verified export separately.")
     params = cfg["model_parameters"]
     if params.get("onnx_model", goal["model"]) != goal["model"]:
         raise ValueError("EVIDENCE_MISMATCH: different source model")
@@ -444,6 +449,13 @@ def _sensitivity(root, state, goal, parent, args):
         results[trial] = {"candidate": key, "evaluation": measured}
         if compare_profiles:
             results[trial]["patch"] = patch
+            if goal["accuracy"]["kind"] == "numeric" and not (
+                    measured.get("nmse_comparable") and baseline.get("nmse_comparable")):
+                excluded[trial] = "NMSE not comparable for zero reference"
+                continue
+            if not measured.get("passed"):
+                excluded[trial] = "acceptance criteria failed"
+                continue
         scores[trial] = measured["candidate"]
     return {"parent": parent, "baseline": baseline, "restore": args.restore, "trials": results, "excluded": excluded,
             "stop_reason": stop, "ranking": sensitivity(baseline["candidate"], scores, direction=baseline["direction"])

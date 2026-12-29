@@ -2,6 +2,8 @@
 
 中文 | [English](README.md)
 
+[两个量化入口、V3 预设和旧配置迁移](frontends_zh.md)
+
 XSlim 面向 SpacemiT 硬件，支持对浮点 ONNX 模型做训练后量化。你可以通过 Python API、命令行和 JSON 策略直接转换，也可以让 Agent 在精度、时延和预算约束下调优。
 
 ## 从这里开始

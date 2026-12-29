@@ -4,8 +4,10 @@
   "title": "XSlim consumer precision policy v3",
   "type": "object",
   "additionalProperties": false,
-  "required": ["default"],
+  "oneOf": [{"required": ["default"]}, {"required": ["preset"]}],
   "properties": {
+    "preset": {"enum": ["static_int8", "static_balanced", "static_conservative", "dynamic_int8", "dynamic_token", "weight_only_int8", "fp16", "fp32", "optimize"]},
+    "static_scope": {"enum": ["balanced", "dense"]},
     "default": {"$ref": "#/$defs/token"},
     "fallback": {"$ref": "#/$defs/tokens"},
     "profiles": {
@@ -21,7 +23,11 @@
         "additionalProperties": false,
         "properties": {
           "id": {"type": "string", "minLength": 1},
-          "match": {"$ref": "precision-policy.schema.json#/$defs/match"},
+          "match": {"oneOf": [
+            {"$ref": "precision-policy.schema.json#/$defs/match"},
+            {"type": "object", "additionalProperties": false, "required": ["tensor_range"],
+             "properties": {"tensor_range": {"$ref": "precision-policy.schema.json#/$defs/match/properties/subgraph"}}}
+          ]},
           "use": {"$ref": "#/$defs/token"},
           "allowed": {"$ref": "#/$defs/tokens"},
           "locked": {"type": "boolean"}
@@ -56,7 +62,9 @@
             "activation": {
               "additionalProperties": false,
               "required": ["granularity"],
-              "properties": {"granularity": {"enum": ["per_tensor", "per_token"]}}
+              "properties": {"granularity": {"enum": ["per_tensor", "per_token"]}, "safe_range": {"type": "boolean"}},
+              "if": {"required": ["safe_range"]},
+              "then": {"properties": {"granularity": {"const": "per_tensor"}}}
             }
           }
         },

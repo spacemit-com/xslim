@@ -122,37 +122,26 @@ See [workspaces, acceptance and delivery](doc/agent_workflow.md) and [recipes an
 
 ### Python API
 
-Use `xslim.inspect_model(source)` to inspect the graph and `xslim.plan_model(source, config)` to preview precision decisions. `xslim.quantize_onnx_model` accepts both legacy configurations and [v2 precision policies](doc/configuration.md).
+See [frontends and migration](doc/frontends.md). Use `xslim.onnx` for floating ONNX models. For native PyTorch, import `XSlimQuantizer`, `prepare`, `convert` and `export_onnx` from `xslim.torch`.
 
 ```python
-import xslim
+from xslim import onnx as xs
 
-# Using a JSON config file
-xslim.quantize_onnx_model("config.json")
-
-# Using a dict
-config = {
-    "model_parameters": {
-        "onnx_model": "model.onnx",
-        "working_dir": "./output"
-    },
-    "calibration_parameters": {
-        "input_parameters": [{
-            "mean_value": [123.675, 116.28, 103.53],
-            "std_value": [58.395, 57.12, 57.375],
-            "color_format": "rgb",
-            "preprocess_file": "PT_IMAGENET",
-            "data_list_path": "./calib_img_list.txt"
-        }]
-    }
-}
-xslim.quantize_onnx_model(config)
-
-# You can also pass the model path and output path directly
-xslim.quantize_onnx_model("config.json", "input.onnx", "output.onnx")
+plan = xs.plan("model.onnx", preset="dynamic_int8")
+print(plan["coverage"])
+xs.quantize("model.onnx", output_path="int8.onnx", preset="dynamic_int8")
+xs.validate("int8.onnx", ["input.npy"])
 ```
 
-### Command Line
+```bash
+xslim plan -i model.onnx --preset dynamic_token --json
+xslim quantize -i model.onnx --preset dynamic_token -o token.onnx --json
+xslim migrate -c config.json -o compatible.json
+```
+
+### Compatibility commands
+
+`xslim.quantize_onnx_model(config, source, output)` remains available. The following config-free flags use whole-model backends. Operator coverage and domains may differ from the v3 presets above.
 
 ```bash
 # Installed CLI entry point

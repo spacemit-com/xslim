@@ -56,3 +56,17 @@ These checks cover the exported ONNX graph. Measure task quality and target exec
 ## Calibration source
 
 `calibration_parameters.source` defaults to `reference`. It taps several boundaries in the floating source together for screening. With `progressive` the engine converts regions in dependency order. Each subsequent region observes the realized upstream graph, including FP16 islands. This can repeat prefix inference. Check `calibration_source` in the report and compare both candidates on the same tuning inputs.
+
+## V3 extensions
+
+[Static presets](frontends.md) add 12 integer-domain operators and 17 activation QDQ operators around PPQ regions. See `xslim capabilities --json` for the lists. Integer domains share a scalar scale and zero point. Index, shape and normalization parameters retain their types. MaxPool with indices and normalization with additional outputs are excluded from these extensions. Recheck provider assignment and metrics because new boundaries can change fusion.
+
+### Check a MaxPool fallback
+
+For a ResNet50 export on x86-64 with ORT 1.31.1 and SpacemiT EP 2.1.0-a5, the expanded static policy placed one INT8 MaxPool on CPU. After confirming the assignment, adding this rule under `precision_policy.rules` kept that pool floating and allowed `validate --cpu-fallback forbid` to pass for the sampled shape.
+
+```json
+{"id":"keep_pool","match":{"op_type":"MaxPool"},"use":"preserve","locked":true}
+```
+
+Use a unique node name in place of `op_type` to limit the override to one pool. Skip the rule if it does not match your graph. Run validation again on the intended device, library and shapes.
