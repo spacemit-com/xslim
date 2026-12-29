@@ -407,4 +407,6 @@ Gemm 先执行 `transA` 再统计激活，`transB` 离线并入权重布局，�
 
 ### 静态量化域传播
 
-`quantization_parameters.propagate_domains` 是可选布尔值，默认 `false`。仅扩展 V3 静态 INT8 策略可以启用。v2 和 `operator_set=v2` 配置不接受这个字段。启用后，符合条件的 ReLU、ReLU6 和残差输入复用激活量化域，详见[静态区域](static_region_zh.md)。开关参与计划与缓存身份计算。
+`quantization_parameters.propagate_domains` 默认 `false`，取 `true` 时启用全部三种改写，也可以用非空数组独立指定 `relu`、`relu6`、`residual`，例如 `["relu6","residual"]`。重复项、未知名称和空数组会被拒绝。仅扩展 V3 静态 INT8 策略可以启用。v2 和 `operator_set=v2` 配置不接受此字段。开关组合参与计划和冻结产物的身份校验。图改写之前的区域校准结果可复用，渐进校准仍按实际输入判断是否需要重算。详见[静态区域](static_region_zh.md)。
+
+在 AutoQuant 中，`--search-domains` 搜索全部三种决策，也可用逗号分隔要搜索的名称，其他选项沿用初始设置。Python 对应参数为 `search_domains=True` 或名称序列。省略参数时维持原有固定行为。该搜索作用于整张图，不能与 `--groups` 同用。已有锁和 profile 边界仍然生效。详见[搜索顺序](agent_workflow_zh.md#domain-search)。

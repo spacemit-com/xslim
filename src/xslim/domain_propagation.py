@@ -7,6 +7,18 @@ from onnx import TensorProto as T, numpy_helper as nh
 
 from .static_domains import INTEGER_DOMAIN_OPS
 
+DOMAIN_KINDS = ("relu", "relu6", "residual")
+
+
+def enabled_domains(value):
+    """Normalize the boolean shorthand or a nonempty set of rewrite names."""
+    if isinstance(value, bool):
+        return DOMAIN_KINDS if value else ()
+    if (not isinstance(value, list) or not value or any(k not in DOMAIN_KINDS for k in value)
+            or len(set(value)) != len(value)):
+        raise ValueError("propagate_domains must be a boolean or a nonempty list of unique relu, relu6, residual")
+    return tuple(k for k in DOMAIN_KINDS if k in value)
+
 
 def _grid(node, params, dtype):
     """Only the ordinary affine per-tensor Q/DQ contract is eligible."""
@@ -41,7 +53,7 @@ def _relu6(node, params):
     return True
 
 
-def propagate(graph, groups, current):
+def propagate(graph, groups, current, *, kinds=DOMAIN_KINDS):
     """Retain the producer grid on a residual edge or absorb a single-use rectifier into Q.
 
     groups contains only unlocked static source nodes. current limits progressive
@@ -96,6 +108,8 @@ def propagate(graph, groups, current):
             continue
         dtype = groups[node.name][1]
         if node.op_type == "Add":
+            if "residual" not in kinds:
+                continue
             for slot, x in enumerate(node.input):
                 downstream = pair(x, dtype)
                 if not downstream or not private(x):
@@ -112,7 +126,7 @@ def propagate(graph, groups, current):
             continue
 
         clip = node.op_type == "Clip"
-        if not (node.op_type == "Relu" or (clip and _relu6(node, params))):
+        if not ((node.op_type == "Relu" and "relu" in kinds) or (clip and "relu6" in kinds and _relu6(node, params))):
             continue
         x, y = node.input[0], node.output[0]
         if not private(x) or not private(y):

@@ -19,6 +19,7 @@ def capabilities():
     import platform
     import onnx
     import onnxruntime as ort
+    from .domain_propagation import DOMAIN_KINDS
     from .static_domains import ACTIVATION_QDQ_OPS, INTEGER_DOMAIN_OPS
     from ._version import __version__
     from .precision_v3 import DEFAULT_OPSET, MAX_TARGET_OPSET, MIN_INT8_OPSET, MIN_TOKEN_OPSET, QUANT_MODES, WEIGHT_OPS
@@ -31,7 +32,7 @@ def capabilities():
                      "analyze", "search-local", "recipe", "knowledge"],
         "config_versions": [1, 2, 3],
         "workspace_versions": [{"goal": 1, "policy": 2, "patch": 1}, {"goal": 2, "policy": 3, "patch": 2}],
-        "v3": {"profile_modes": list(QUANT_MODES), "weight_only": sorted(WEIGHT_OPS),
+        "v3": {"search_domains": list(DOMAIN_KINDS), "profile_modes": list(QUANT_MODES), "weight_only": sorted(WEIGHT_OPS),
                "dynamic": ["MatMul", "Gemm"], "dynamic_activation": ["per_tensor", "per_token"],
                "per_token_min_opset": MIN_TOKEN_OPSET,
                "default_new_opset": DEFAULT_OPSET, "max_target_opset": MAX_TARGET_OPSET,
@@ -72,13 +73,15 @@ def execute(argv):
         parser.add_argument("-c", "--config", type=Path, help="Optional v3 seed policy")
         parser.add_argument("--profiles", help="Comma-separated profile names to try in addition to the seed")
         parser.add_argument("--groups", help="Comma-separated group IDs to search")
+        parser.add_argument("--search-domains", nargs="?", const="relu,relu6,residual",
+                            help="Search all or a comma-separated subset of relu, relu6, residual")
         parser.add_argument("--max-trials", type=int, default=12, help="Total proposals including seed and cached trials")
         parser.add_argument("--max-model-bytes", type=int)
         parser.add_argument("--ep-lib", help="Measure on SpacemiT EP. Omit for CPU diagnostics")
         parser.add_argument("--finalize", action="store_true", help="Seal and verify one winner using --ep-lib")
         parser.add_argument("-o", "--output", help="New delivery directory after successful --finalize")
         args = parser.parse_args(rest)
-        for field in ("profiles", "groups"):
+        for field in ("profiles", "groups", "search_domains"):
             if getattr(args, field) is not None:
                 setattr(args, field, [v.strip() for v in getattr(args, field).split(",")])
         return autotune(**vars(args))

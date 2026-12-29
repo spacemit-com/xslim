@@ -513,3 +513,7 @@ Per-tensor DynamicQuantizeLinear assumes the signed activation span fits FP32. I
 ### Check domain propagation
 
 Compare `propagate_domains` on tuning inputs with identical calibration samples, precision rules and EP sessions. Inspect coarse rounding before ReLU6 and requantization on skip connections. Cross-check `domain_propagation.actions` against the graph and record task accuracy, P50, P95 and CPU fallback separately. Reserve independent validation for acceptance.
+
+### Automatic domain comparisons
+
+Use the same calibration and tuning samples across domain combinations. A measured latency winner may have lower task accuracy than another feasible configuration. Inspect `best_accuracy`, `pareto` and the per-trial counts before freezing. Check close latency differences by alternating the two artifacts on identical inputs. Never use holdout scores to revise the ranking.

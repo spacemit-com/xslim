@@ -12,6 +12,7 @@ import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
 
+from .policy import calibration_options
 from .static_domains import (DOMAIN_OPS, INTEGER_DOMAIN_OPS, calibrate_domain, check_domain_node,
                              lower_domains, observation_names)
 
@@ -414,7 +415,7 @@ def _quantize_fragment(fragment, profiles, batches, settings, config, cache):
         "fragment": sha256(fragment.SerializeToString(deterministic=True)).hexdigest(),
         "profiles": profiles,
         "calibration": config["calibration_parameters"],
-        "quantization": config.get("quantization_parameters", {}),
+        "quantization": calibration_options(config.get("quantization_parameters", {})),
         "feeds": [tensor_fingerprint(feed) for feed in batches],
     })
     graph_path = Path(cache) / f"{key}.onnx"
@@ -466,7 +467,7 @@ def convert_static_regions(model, regions, profiles, config, report=None, *, reg
 
     settings = XSlimSettingFactory.from_json({
         "calibration_parameters": _backend_calibration(config["calibration_parameters"]),
-        "quantization_parameters": config.get("quantization_parameters", {}),
+        "quantization_parameters": calibration_options(config.get("quantization_parameters", {})),
     })
     reference = onnx.shape_inference.infer_shapes(model)
     inferred = reference.graph
@@ -553,9 +554,10 @@ def convert_static_regions(model, regions, profiles, config, report=None, *, reg
             lower_domains(result.graph, native, by_name, _Names(result.graph))
         _reuse_boundaries(result.graph, reports, prefix, v3=True)
         if propagation:
-            from .domain_propagation import propagate
+            from .domain_propagation import enabled_domains, propagate
 
-            actions = propagate(result.graph, propagation, {graph.node[i].name for i in profiles})
+            kinds = enabled_domains(config["quantization_parameters"]["propagate_domains"])
+            actions = propagate(result.graph, propagation, {graph.node[i].name for i in profiles}, kinds=kinds)
             report["domain_propagation"]["actions"].extend(actions)
         _prune(result.graph, {w.name for w in weights})
     if report is not None:

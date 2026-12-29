@@ -189,3 +189,39 @@ class DomainPropagation(unittest.TestCase):
                 self.assertEqual(dq.input[0], nodes["act"].output[0])
                 y, = session(after).run(None, {"x": self.x})
                 np.testing.assert_allclose(y, np.clip(self.x + .125, 0, 6), atol=.15, rtol=0)
+
+    def test_region_cache_reuses_raw_observations_but_rechecks_progressive_inputs(self):
+        from xslim.agent_v3 import build_identity
+        from xslim.mixed import apply_plan
+        from xslim.policy import read_config
+        from xslim.precision import plan_model
+
+        src = self.source()
+        src.graph.initializer.append(nh.from_array(np.ones((1, 1, 1, 1), np.float32), "w2"))
+        src.graph.node.append(h.make_node("Conv", ["y", "w2"], ["tail"], name="post", kernel_shape=[1, 1]))
+        src.graph.output.append(port("tail", self.x.shape))
+
+        def trial(selection):
+            self.cfg["quantization_parameters"]["propagate_domains"] = selection
+            cfg = read_config(self.cfg)
+            plan = plan_model(src, cfg)
+            scope, _ = build_identity({}, {"calibration": "fixed"}, cfg, plan)
+            out, report = apply_plan(src, plan, cfg, region_cache=self.root / scope)
+            onnx.checker.check_model(out, full_check=True)
+            return out, [r["cache"] for r in report["regions"]], plan["digest"]
+
+        for mode in ("reference", "progressive"):
+            with self.subTest(mode=mode):
+                self.cfg["calibration_parameters"]["source"] = mode
+                old, old_hits, old_digest = trial(["relu"])
+                updated, hits, new_digest = trial(["relu6"])
+                self.assertNotEqual(old_digest, new_digest)
+                self.assertEqual(old_hits, ["miss", "miss", "miss"])
+                self.assertEqual(hits, ["hit", "hit", "miss" if mode == "progressive" else "hit"])
+                self.assertIn("Clip", [n.op_type for n in old.graph.node])
+                self.assertNotIn("Clip", [n.op_type for n in updated.graph.node])
+                y, _ = session(updated).run(None, {"x": self.x})
+                np.testing.assert_allclose(y, np.clip(self.x + .125, 0, 6), atol=.15, rtol=0)
+                legacy, legacy_hits, _ = trial(True)
+                self.assertEqual(legacy_hits, ["hit", "hit", "hit"])
+                self.assertEqual(updated, legacy)

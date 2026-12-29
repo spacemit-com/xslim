@@ -110,3 +110,28 @@ def proposals(plan, tokens, groups, *, allow_mixed, profiles):
                         best_quantized, alternate = rank, candidate
                     if best is None or rank < best:
                         best, incumbent = rank, candidate
+
+
+def domain_proposals(stream, plan, profiles, initial, search):
+    """Compare domain variants within a precision proposal, then feed its best result back."""
+    from itertools import combinations
+    from .domain_propagation import DOMAIN_KINDS
+
+    kinds = {"Relu": "relu", "Clip": "relu6", "Add": "residual"}
+    edits = next(stream)
+    while True:
+        possible = {kinds[n["op_type"]] for n in plan["nodes"]
+                    if n["op_type"] in kinds and not n["locked"]
+                    and profiles.get(edits.get(n["group_id"], n["use"]), {}).get("mode") == "static_int8"}
+        axes = [k for k in search if k in possible]
+        best = yield edits, initial
+        for count in range(1, len(axes) + 1):
+            for flips in combinations(axes, count):
+                chosen = set(initial).symmetric_difference(flips)
+                result = yield edits, tuple(k for k in DOMAIN_KINDS if k in chosen)
+                if result is not None and (best is None or _rank(result) < _rank(best)):
+                    best = result
+        try:
+            edits = stream.send(best)
+        except StopIteration:
+            return

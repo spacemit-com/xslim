@@ -7,21 +7,32 @@ from types import SimpleNamespace
 
 from . import workspace as ws
 from .agent_v3 import authorize, build_environment
-from .autoquant_search import proposals
+from .autoquant_search import domain_proposals, proposals
 from .bundle import sha256_file
+from .domain_propagation import DOMAIN_KINDS, enabled_domains
 from .mixed import write_json
 from .policy import load_json, read_config
-from .precision import digest, plan_model
+from .precision import digest, plan_model, policy_digest
 from .precision_v3 import FLOAT_MODES
 
 
 def autotune(*, goal=None, workspace=None, config=None, profiles=None, groups=None, max_trials=12,
-             max_model_bytes=None, ep_lib=None, finalize=False, output=None):
-    """Search a new goal file or an existing workspace. Only explicit finalization opens the holdout for scoring."""
+             max_model_bytes=None, ep_lib=None, finalize=False, output=None, search_domains=None):
+    """Search a new goal file or an existing workspace.
+
+    Set search_domains=True for every domain rewrite or pass a list of names
+    to vary only those axes. Only explicit finalization scores the holdout.
+    """
     from .evaluator import _integer, performance_contract
 
     if (goal is None) == (workspace is None):
         raise ValueError("Supply exactly one of goal or workspace")
+    if search_domains is not None:
+        if isinstance(search_domains, tuple):
+            search_domains = list(search_domains)
+        search_domains = enabled_domains(search_domains)
+        if search_domains and groups is not None:
+            raise ValueError("Domain search is global. Omit --groups or use a fixed domain policy.")
     _integer(max_trials, "max_trials")
     if max_model_bytes is not None:
         _integer(max_model_bytes, "max_model_bytes")
@@ -54,7 +65,7 @@ def autotune(*, goal=None, workspace=None, config=None, profiles=None, groups=No
         workspace = ws.prepare(goal)["workspace"]
     args = SimpleNamespace(workspace=Path(workspace), config=config, profiles=profiles, groups=groups,
                            max_trials=max_trials, max_model_bytes=max_model_bytes, ep_lib=ep_lib,
-                           finalize=finalize, output=output)
+                           finalize=finalize, output=output, search_domains=search_domains)
     return ws.run_workspace("autotune", args)
 
 
@@ -97,15 +108,27 @@ def _seed(root, state, goal, args):
     if (any(profiles.get(t, {}).get("mode") == "static_int8" for t in tokens)
             and not config.get("calibration_parameters", {}).get("input_parameters")):
         raise ValueError("MISSING_INPUTS: include calibration inputs in the static seed policy")
-    return plan, profiles, tokens
+    if args.search_domains and (config.get("model_parameters", {}).get("operator_set") == "v2"
+                                or not any(p["mode"] == "static_int8" for p in profiles.values())):
+        raise ValueError("Domain search requires an extended v3 static INT8 profile")
+    initial = enabled_domains(config.get("quantization_parameters", {}).get("propagate_domains", False))
+    return plan, profiles, tokens, initial
 
 
-def _child(root, state, goal, seed, edits):
-    if not edits:
+def _child(root, state, goal, seed, edits, domains=None):
+    if edits:
+        patch = {"schema_version": 2, "base_plan_digest": seed["digest"],
+                 "overrides": [{"group_id": g, "use": use} for g, use in sorted(edits.items())]}
+        cfg = ws._patch(root, state, patch)
+    elif domains is None:
         return seed
-    patch = {"schema_version": 2, "base_plan_digest": seed["digest"],
-             "overrides": [{"group_id": g, "use": use} for g, use in sorted(edits.items())]}
-    cfg = ws._patch(root, state, patch)
+    else:
+        cfg = load_json(root / "plans" / (seed["digest"] + ".json"))["config"]
+        if policy_digest(cfg) != seed["config_digest"]:
+            raise ValueError("STALE_PLAN: modified domain search seed")
+    if domains is not None:
+        cfg.setdefault("quantization_parameters", {})["propagate_domains"] = list(domains) or False
+        cfg = read_config(cfg)
     plan = plan_model(goal["model"], cfg)
     authorize(goal, cfg, plan)
     for original, node in zip(seed["nodes"], plan["nodes"], strict=True):
@@ -118,7 +141,7 @@ def _child(root, state, goal, seed, edits):
 
 
 def _feedback(row):
-    if "error" in row:
+    if "error" in row or "duplicate_of" in row:
         return None
     return {"feasible": row["feasible"], "loss": row.get("loss", math.inf),
             "latency": row.get("p50_ms", math.inf), "size": row["model_bytes"]}
@@ -159,7 +182,7 @@ def _limit(state, goal, key, device):
     return None
 
 
-def _trial(root, state, goal, plan, args, row):
+def _trial(root, state, goal, plan, args, row, history):
     from .evaluator import evaluate_pair, measure
 
     key = plan["digest"]
@@ -168,6 +191,15 @@ def _trial(root, state, goal, plan, args, row):
     artifact = ws._quantize(root, state, goal, key)
     model = Path(artifact["model"])
     row.update(model_bytes=model.stat().st_size, cache_hit=artifact["cache_hit"])
+    if args.search_domains:
+        report = load_json(model.parent / "precision_report.json")
+        counts = report.get("domain_propagation", {})
+        row["domain_counts"] = {k: counts.get(k, 0) for k in DOMAIN_KINDS}
+        row["model_sha256"] = load_json(artifact["manifest"])["model_sha256"]
+        for previous in history:
+            if previous.get("model_sha256") == row["model_sha256"] and "duplicate_of" not in previous:
+                row.update(duplicate_of=previous["candidate"], reason="identical_model")
+                return
     if args.max_model_bytes is not None and row["model_bytes"] > args.max_model_bytes:
         row.update(reason="max_model_bytes")
         return
@@ -207,7 +239,7 @@ def _trial(root, state, goal, plan, args, row):
         row.update(reason="performance")
 
 
-def _explore(root, state, goal, args, seed, stream, protocol):
+def _explore(root, state, goal, args, seed, stream, protocol, initial):
     history = state.setdefault("searches", {}).setdefault(protocol, [])
     checks = state.setdefault("search_digests", {})
     if (history or protocol in checks) and checks.get(protocol) != digest(history):
@@ -215,29 +247,31 @@ def _explore(root, state, goal, args, seed, stream, protocol):
     if args.max_trials < len(history):
         raise ValueError("max_trials is a cumulative limit below completed trials")
     # Replaying feedback restores the generator's exact incumbent without remeasuring it.
-    edits = next(stream)
+    edits, domains = next(stream)
     for row in history:
-        if edits != row["overrides"]:
+        if edits != row["overrides"] or (args.search_domains and list(domains) != row.get("domains")):
             raise ValueError("STALE_PLAN: saved trial no longer matches search sequence")
         if row.get("cache_hit") is not None:
-            plan = _child(root, state, goal, seed, edits)
+            plan = _child(root, state, goal, seed, edits, domains if domains != initial else None)
             if plan["digest"] != row["candidate"] or row["candidate"] not in state["candidates"]:
                 raise ValueError("EVIDENCE_MISMATCH: cached trial belongs to a different candidate")
             ws._quantize(root, state, goal, row["candidate"])
         try:
-            edits = stream.send(_feedback(row))
+            edits, domains = stream.send(_feedback(row))
         except StopIteration:
             return "exhausted"
     while len(history) < args.max_trials:
         if _expired(state, goal):
             return "wall_time_s"
         row = {"overrides": edits, "feasible": False}
+        if args.search_domains:
+            row["domains"] = list(domains)
         try:
-            plan = _child(root, state, goal, seed, edits)
+            plan = _child(root, state, goal, seed, edits, domains if domains != initial else None)
             limit = _limit(state, goal, plan["digest"], args.ep_lib)
             if limit:
                 return limit
-            _trial(root, state, goal, plan, args, row)
+            _trial(root, state, goal, plan, args, row, history)
         except Exception as exc:
             # EP and ONNX failures have runtime-specific exception types. Preserve diagnostics
             # for an unsupported candidate, but never mask corrupt state or changed evidence.
@@ -256,7 +290,7 @@ def _explore(root, state, goal, args, seed, stream, protocol):
         if _expired(state, goal):
             return "wall_time_s"
         try:
-            edits = stream.send(_feedback(row))
+            edits, domains = stream.send(_feedback(row))
         except StopIteration:
             return "exhausted"
     return "max_trials"
@@ -279,16 +313,19 @@ def search(root, state, goal, args):
         if missing:
             return missing
         device = probe_device(args.ep_lib)
-    seed, profiles, tokens = _seed(root, state, goal, args)
+    seed, profiles, tokens, initial = _seed(root, state, goal, args)
     protocol = digest(["autoquant-v1", seed["digest"], tokens, sorted(args.groups or []),
                        args.max_model_bytes, build_environment(), device, state["goal_digest"]])
     stream = proposals(seed, tokens, args.groups, allow_mixed=goal["allow_mixed"], profiles=profiles)
-    stop = _explore(root, state, goal, args, seed, stream, protocol)
+    if args.search_domains:
+        protocol = digest([protocol, "domain-search-v1", args.search_domains])
+    stream = domain_proposals(stream, seed, profiles, initial, args.search_domains or ())
+    stop = _explore(root, state, goal, args, seed, stream, protocol, initial)
     history = state["searches"][protocol]
     ranked = _rank(history)
     key = ranked["selected"]
     status = "searched" if key else "infeasible"
-    if not key and (not history or all("error" in row for row in history)):
+    if not key and all("error" in row for row in history if "duplicate_of" not in row):
         status = "failed" if history else "pending"
     if not key and stop == "wall_time_s":
         status = "pending"
@@ -296,6 +333,9 @@ def search(root, state, goal, args):
                   workspace=str(root), seed=seed["digest"], protocol=protocol, profiles=tokens,
                   groups=args.groups, max_model_bytes=args.max_model_bytes, max_trials=args.max_trials,
                   stop_reason=stop, trials=history, used=state["used"].copy(), runtime_precision="unverified")
+    if args.search_domains:
+        result.update(search_domains=list(args.search_domains), selected_domains=next(
+            (t["domains"] for t in history if t.get("candidate") == key and t["feasible"]), None))
     if key:
         folder = ws._candidate(root, state, key)
         result.update(model=str(folder / "model.onnx"), manifest=str(folder / "manifest.json"),

@@ -577,3 +577,20 @@ for flag, name in [(False, "before"), (True, "after")]:
     xs.quantize(folder / "model.onnx", cfg, name + ".onnx")
 print(json.loads(Path("after.report.json").read_text())["domain_propagation"])
 ```
+
+### Tune domain propagation on a fixed static model
+
+Use [goal 2](../samples/v3/domain-goal.json) and [the static seed](../samples/v3/static.json) in the same project directory as `goal.json` and `static.json`. Supply the model, label file and three data lists. Choose either example for a new run. With this seed, `--profiles static` keeps precision fixed. To vary only activation saturation, pass `--search-domains relu,relu6` instead.
+
+```bash
+xslim autotune --goal goal.json -c static.json --profiles static --search-domains --max-trials 8 --ep-lib ./libonnxruntime_ep_spacemit.so --json
+```
+
+```python
+from xslim import onnx as xs
+
+result = xs.autotune(goal="goal.json", config="static.json", profiles=["static"],
+                     search_domains=["relu", "relu6", "residual"], max_trials=8,
+                     ep_lib="./libonnxruntime_ep_spacemit.so")
+print(result["state"], result.get("selected_domains"), result.get("model"))
+```

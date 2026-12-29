@@ -83,7 +83,7 @@ The pass runs after static region assembly and before progressive calibration ob
 
 Dropping an intermediate rounding step may change predictions. Compare the two artifacts on the same held-out data and verify actual EP placement and timing. Node counts alone cannot predict speed. For the ResNet50 setup above, apply the same MaxPool preservation rule to both policies.
 
-### Isolate residual changes
+### Lock specific nodes
 
 On a graph with static Add nodes, keep `propagate_domains` enabled and lock those Add nodes to the same static profile for a control run. This keeps the original residual grids while allowing independent ReLU6 patterns elsewhere. Use the profile name in your policy. The following example uses the built-in `static_int8` preset.
 
@@ -97,3 +97,5 @@ On a graph with static Add nodes, keep `propagate_domains` enabled and lock thos
 ```
 
 Insert this object as `precision_policy`. Lock `Clip` instead to test residual propagation separately in a ReLU6 model. Only use rules that match your graph. Compare both runs against the original calibration and the combined rewrite.
+
+To vary only one kind of rewrite, use `"propagate_domains": ["relu6"]` or `["residual"]` directly. The activation following a residual Add can then fold independently of grid reuse on the Add inputs. A lock protects the entire node and can also prevent a neighboring rewrite. For comparisons by rewrite kind, prefer the named settings.

@@ -198,3 +198,10 @@ xslim autotune --goal autoquant.json --ep-lib ./libonnxruntime_ep_spacemit.so --
 ```
 
 For separate steps, search with `--ep-lib` then run `xslim finalize --workspace autoquant-run --candidate <selected> --ep-lib ...`. **The current plan stays on the seed. Pass the selected ID explicitly.** Only finalization scores the holdout. Preparation and resume read the data for fingerprint and overlap checks. A failed acceptance never promotes the next candidate on the same holdout. Only `delivered` allows export.
+
+<a id="domain-search"></a>
+## Search activation domains
+
+With `--search-domains` AutoQuant tests the seed settings first for each precision proposal, then toggles one, two and three of the requested decisions, in `relu`, `relu6`, `residual` order. The maximum is eight combinations per precision proposal. Only unlocked static operators of the corresponding type create axes. An initial FP32 control has no eligible axes until a precision edit selects static INT8. The best measured result for the proposal guides subsequent precision edits. The default trial budget can stop this process early.
+
+Each converted combination uses the normal conversion budget. Identical ONNX bytes within this search are recorded as `identical_model` with `duplicate_of`. They consume no additional evaluation trial and cannot earn another position by timing noise. `domains` in each trial gives enabled options, `domain_counts` gives actual rewrite counts. `selected_domains` is the winning configuration, `[]` for all off, or `null` without a winner. Read `selected` and `plan` for the precise candidate and resolved configuration. Use the same domain search scope when resuming. Changing that scope starts a separate ranking, retaining workspace budgets.

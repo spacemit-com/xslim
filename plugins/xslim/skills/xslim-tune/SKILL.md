@@ -18,6 +18,8 @@ Use the installed XSlim engine from the user's environment. Work in a fresh loca
 
 When capabilities include `autotune`, use `xslim autotune --goal goal.json -c policy.json --max-trials 8 --json` with a fresh goal 2 workspace and a v3 policy. For an existing workspace use `--workspace RUN` instead of `--goal`. Keep the profile list and group scope fixed to resume. The trial cap is cumulative. Inspect the Pareto set, failed trials, per-shape results and budgets. Without `--ep-lib` these are local diagnostics. The active plan stays on the seed. Pass the exact selected digest to `finalize --candidate` only once target evidence warrants acceptance. Never feed validation results back into search.
 
+When `result.v3.search_domains` is available, use `--search-domains` on a static seed to explore ReLU, ReLU6 and residual propagation independently. Restrict the list when appropriate, keep locked nodes intact and omit `--groups`. Inspect `domains`, `domain_counts`, `duplicate_of` and `selected_domains`. Use the resolved winning policy for deployment checks and avoid ranking the same artifact twice.
+
 ## Compare legal starting points
 
 - Start new ONNX projects with policy 3 and goal 2. Use `xslim migrate -c old.json -o policy.json` for a compatible translation. Use `--mode upgrade` only when broader operator coverage is intended and remeasure the result. Migrate goal 1 with `xslim migrate --goal old-goal.json --policy policy-v2.json -o goal.json` into a fresh workspace. Whole-model backends and disk-backed models use standalone conversion.

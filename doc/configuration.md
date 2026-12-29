@@ -407,4 +407,6 @@ An automatically generated static seed uses `inputs.calibration`, CPU minmax, ba
 
 ### Static domain propagation
 
-`quantization_parameters.propagate_domains` is an optional boolean, default `false`. Enable it only for extended v3 policies with static INT8 profiles. V2 and `operator_set=v2` reject this field. Eligible ReLU, ReLU6 and residual inputs reuse activation grids as described in [static regions](static_region.md). The setting participates in plan and cache identity.
+`quantization_parameters.propagate_domains` defaults to `false`. Set `true` for all three rewrites or specify a nonempty array of unique names from `relu`, `relu6` and `residual`, for example `["relu6","residual"]`. Unknown or duplicate names and empty arrays are rejected. Enable it only for extended v3 static INT8 policies. V2 and `operator_set=v2` reject this field. The selection identifies the plan and frozen build. Raw regional calibration may be shared before rewriting. Progressive calibration still checks actual input tensors for reuse. See [static regions](static_region.md).
+
+For AutoQuant, `--search-domains` varies all three decisions. Supply a comma-separated subset to vary only those choices, keeping other seed settings fixed. The equivalent Python keyword is `search_domains=True` or a sequence of names. Omit the option for the existing fixed behavior. Domain search operates on the entire graph and cannot be combined with `--groups`. Locked groups and profile boundaries remain protected. See [search order](agent_workflow.md#domain-search).

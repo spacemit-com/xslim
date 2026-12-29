@@ -98,3 +98,5 @@ Run `python -m xslim quantize -c samples/v3/dynamic.json -i model.onnx -o dynami
 To compare dynamic activation ranges on the same Gemm and MatMul projections, run the [per-token policy](v3/dynamic_token.json) in place of [per-tensor](v3/dynamic.json). Keep the input, opset and preprocessing fixed and use different output paths. See [the two commands](../doc/examples.md#dynamic-token).
 
 Use the [AutoQuant classification goal](v3/autoquant.json) for mixed precision. See [inputs and commands](../doc/agent_workflow.md#autoquant).
+
+Pair [domain-goal.json](v3/domain-goal.json) with [static.json](v3/static.json) to [tune ReLU, ReLU6 and residual propagation](../doc/examples.md).

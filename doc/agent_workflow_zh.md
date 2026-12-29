@@ -199,3 +199,10 @@ xslim autotune --goal autoquant.json --ep-lib ./libonnxruntime_ep_spacemit.so --
 ```
 
 分步操作时先用 `--ep-lib` 搜索，随后运行 `xslim finalize --workspace autoquant-run --candidate <selected> --ep-lib ...`。**当前计划仍指向初始方案，必须显式指定选定的 ID。** 只有 `finalize` 才用验证集计算验收指标。工作区准备和恢复会读取数据以核对指纹与集合重叠。验收失败后不再用同一验证集挑选下一名。只有 `delivered` 状态可以导出。
+
+<a id="domain-search"></a>
+## 搜索激活量化域
+
+启用 `--search-domains` 后，AutoQuant 对每个精度方案先测初始配置，再以 `relu`、`relu6`、`residual` 为顺序，依次翻转一项、两项、三项，每个方案最多八个组合。只有存在对应类型且未锁定的静态节点时才枚举该项。FP32 初始方案需等精度搜索选中静态 INT8 后才有可搜索的域。每个方案中表现最好的实测结果用于指导后续精度调整。预算用尽时可能提前停止。
+
+每个实际转换的组合消耗完整转换预算。搜索内出现字节相同的 ONNX 时，记录 `identical_model` 和 `duplicate_of`，不再消耗评测试验，也不因计时波动获得额外名次。每次试验的 `domains` 表示开启的选项，`domain_counts` 表示实际改写次数。`selected_domains` 给出胜出组合，`[]` 表示全部关闭，`null` 表示没有合格候选。用 `selected` 和 `plan` 查看候选 ID 与已解析的配置。续跑时保持相同搜索范围，改变范围将独立排名，工作区预算仍然累计。

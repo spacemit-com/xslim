@@ -577,3 +577,20 @@ for flag, name in [(False, "before"), (True, "after")]:
     xs.quantize(folder / "model.onnx", cfg, name + ".onnx")
 print(json.loads(Path("after.report.json").read_text())["domain_propagation"])
 ```
+
+### 自动搜索静态模型的量化域传播策略
+
+将[目标文件](../samples/v3/domain-goal.json)和[初始静态配置](../samples/v3/static.json)复制到同一项目目录，分别命名为 `goal.json` 和 `static.json`。准备模型、标签和三份数据列表。以下示例任选一种新建工作区。在该初始配置下，`--profiles static` 固定精度。若只搜索激活饱和改写，使用 `--search-domains relu,relu6`。
+
+```bash
+xslim autotune --goal goal.json -c static.json --profiles static --search-domains --max-trials 8 --ep-lib ./libonnxruntime_ep_spacemit.so --json
+```
+
+```python
+from xslim import onnx as xs
+
+result = xs.autotune(goal="goal.json", config="static.json", profiles=["static"],
+                     search_domains=["relu", "relu6", "residual"], max_trials=8,
+                     ep_lib="./libonnxruntime_ep_spacemit.so")
+print(result["state"], result.get("selected_domains"), result.get("model"))
+```

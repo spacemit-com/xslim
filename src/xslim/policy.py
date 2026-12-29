@@ -6,6 +6,13 @@ from importlib.resources import files
 from pathlib import Path
 
 
+def calibration_options(quantization):
+    """Domain propagation runs after calibration. Keep all other raw cache inputs intact."""
+    if quantization is None:
+        return None
+    return {key: value for key, value in quantization.items() if key != "propagate_domains"}
+
+
 def load_json(path):
     def unique(pairs):
         data = {}
@@ -167,8 +174,9 @@ def read_config(config, *, opset=None):
     if version == 3 and params.get("operator_set") != "v2":
         fields.add("propagate_domains")
     _fields(q, fields, "quantization_parameters")
-    if type(q.get("propagate_domains", False)) is not bool:
-        raise ValueError("propagate_domains must be boolean")
+    if "propagate_domains" in q and not isinstance(q["propagate_domains"], bool):
+        from .domain_propagation import enabled_domains
+        q["propagate_domains"] = list(enabled_domains(q["propagate_domains"]))
     if q.get("propagate_domains") and not static:
         raise ValueError("propagate_domains requires static INT8")
     if "finetune_level" in q:
