@@ -1,4 +1,4 @@
-# XSlim 2.2.0 development workflow
+# XSlim 3.0 Agent workflow
 
 [中文](agent_workflow_zh.md) · [Install an agent plugin](../plugins/README.md) · [Samples](../samples/v2/)
 
@@ -6,7 +6,7 @@ The agent chooses experiments and allocates the budget. XSlim resolves policies,
 
 ## First session in Agent Mode
 
-Run the installer in the XSlim 2.2.0 source root containing `plugins/`. Point `PROJECT` at an existing model project. Choose `codex`, `dsh`, `claude` or `all` for `--host`. The [plugin guide](../plugins/README.md) covers skill discovery.
+Run the installer in the XSlim 3.0 source root containing `plugins/`. Point `PROJECT` at an existing model project. Choose `codex`, `dsh`, `claude` or `all` for `--host`. The [plugin guide](../plugins/README.md) covers skill discovery.
 
 ```bash
 PROJECT=../my-model
@@ -148,3 +148,27 @@ Keep the original model and external weights separately. Use `replay` to rebuild
 | `pending` | Read `result.missing_evidence` or `errors`. Supply missing inputs, device or runtime library. The current workflow cannot automatically supply mandatory kernel precision evidence |
 | `infeasible` | Check `accuracy.passed`, `performance.passed` and failed outputs. Keep the result and use an independent holdout for any later selection |
 | `BUDGET_EXHAUSTED` or `failed` | Check the budgets, `errors` and `stop_reason`. Preserve consumed trials and failure records when resuming |
+
+<a id="v3"></a>
+## Policy 3 workspaces
+
+Copy [mixed.json](../samples/v3/mixed.json) and [goal.json](../samples/v3/goal.json) next to your float model. Adapt the sample lists, labels, input names, shapes, device and budgets. Goal 2 declares the exact named profiles authorized for a policy 3 run. Set `allow_mixed` to true to combine multiple INT8 modes. Goal 1 still selects independent v2 routes. Keep patch 1 for v2 and patch 2 for v3. The JSON response envelope stays at version 1.
+
+```bash
+xslim prepare --goal goal.json --json
+xslim plan --workspace run -c mixed.json --json
+xslim quantize --workspace run --json
+xslim analyze --workspace run --mode profiles --profiles compact,fp32 --max-trials 4 --json
+```
+
+Add `--groups` with comma-separated group IDs from the plan to restrict the search. Each trial changes one unlocked group and measures tuning inputs. The parent remains current. Save a returned trial's `patch` object to a file and run `xslim plan --workspace run --patch patch.json --json`, then quantize. A patch must include the current `base_plan_digest`, `schema_version: 2` and `overrides` with `group_id` and `use`. The planner checks allowed profiles, data and region dependencies again. `recipe apply --policy-version 3` translates a compatible single-route recipe. Mixed and weight-only results are excluded from the historical single-route knowledge store.
+
+The candidate manifest binds the build environment. A changed build requires a new workspace. Static region reuse requires matching profiles, fragment, calibration settings and actual ordered boundary tensors, including progressive predecessors. Replay reads the sealed deltas without calibration. The goal's `target.optimization_level` accepts `disabled`, `basic`, `extended` or `all` (default). For each shape, review provider events and CPU fallbacks. Every requested EP shape needs actual EP execution. `cpu_fallback: forbid` rejects CPU work. Kernel precision stays unverified without independent tracing.
+
+Pin `target.architecture` (for example `riscv64`), `target.ep_sha256` and `target.ort_version` when a specific deployment is required. A different EP build or host then fails preflight before validation. A descriptive `device_ref` alone cannot establish machine identity.
+
+To compare activation granularity in 3.0, declare both `whole` and `rows` from the [dynamic example](examples.md#dynamic-token) in the goal and policy. Use `analyze --workspace run --mode profiles --profiles whole,rows` with the desired `--groups`. These profiles share one dynamic INT8 mode. A per-tensor authorization does not grant per-token access. Both granularity and selected profile participate in caching. Use the workspace's actual fallback evidence when ranking for a target.
+
+### Migrate a project
+
+[Migrate](frontends.md) the policy and goal separately. Create a fresh workspace and repeat planning and acceptance. Profile trials retain failed measurements and reasons. Ranking excludes failed candidates and incomparable NMSE for zero references. Workspaces store single-file models that fit in memory.

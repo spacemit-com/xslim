@@ -11,9 +11,12 @@ behavior is implemented.
 
 ## Versioned dispatch
 
-Start at `src/xslim/__init__.py`. Inspect `policy.py` and `precision.py` for v2,
-`mixed.py` for export and `static_region.py` for static-only PPQ extraction.
-Never combine static and dynamic INT8 in one plan. Test the selected path and
+Start at `src/xslim/__init__.py`. Check `policy.py` and `precision.py` for v2/v3,
+`precision_v3.py` for named profiles, `mixed.py` for export and `static_region.py`
+for PPQ extraction. Only v2 requires a single INT8 route. For v3 check the
+goal's exact profiles and `allow_mixed`. Use `xslim validate` to check an exported
+artifact before target evaluation. Keep native PyTorch preparation and export
+under `src/xslim/torch/` independent of PPQ. Test the selected path and
 a non-matching control. Check locks and all public ports after graph rewrites.
 Use `.agents/shared/evidence.md` for comparisons.
 

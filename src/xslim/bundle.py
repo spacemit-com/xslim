@@ -36,15 +36,20 @@ def freeze(root, source, plan, report, model):
     atomic_write(root / "frozen.pb", _serialize(layout))
     write_json(root / "precision_plan.json", plan)
     write_json(root / "precision_report.json", report)
+    v3 = plan["schema_version"] == 3
+    route = {"modes": plan["modes"], "target_opset": plan["target_opset"]} if v3 else {"int8_mode": plan["int8_mode"]}
     write_json(root / "config.resolved.json", {
-        "schema_version": 2, "int8_mode": plan["int8_mode"], "plan_digest": plan["digest"],
-        "decisions": [{"id": n["id"], "mode": n["precision"]} for n in plan["nodes"]],
+        "schema_version": plan["schema_version"], **route, "plan_digest": plan["digest"],
+        "decisions": [{"id": n["id"], "mode": n["precision"],
+                       **({"profile": n["profile"], "use": n["use"]} if v3 else {})} for n in plan["nodes"]],
         "regions": report.get("regions", []), "parameters": "frozen.pb",
     })
     names = ["frozen.pb", "precision_plan.json", "precision_report.json", "config.resolved.json"]
     manifest = {"schema_version": 1, "source_sha256": plan["fingerprint"], "plan_digest": plan["digest"],
                 "model_sha256": hashlib.sha256(_serialize(model)).hexdigest(),
                 "inherited": inherited, "files": {name: sha256_file(root / name) for name in names}}
+    if v3:
+        manifest.update(schema_version=2, build_digest=report["build_digest"])
     write_json(root / "manifest.json", manifest)
     return manifest
 
@@ -53,7 +58,7 @@ def checked_manifest(path, *, require_model=True):
     path = Path(path)
     manifest = load_json(path)
     required = {"frozen.pb", "precision_plan.json", "precision_report.json", "config.resolved.json"}
-    if manifest.get("schema_version") != 1 or set(manifest.get("files", {})) != required:
+    if manifest.get("schema_version") not in (1, 2) or set(manifest.get("files", {})) != required:
         raise ValueError("EVIDENCE_MISMATCH: invalid frozen file list")
     files = dict(manifest["files"])
     if require_model:

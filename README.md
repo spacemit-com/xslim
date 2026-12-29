@@ -4,7 +4,7 @@
 
 [![Version](https://img.shields.io/github/v/tag/spacemit-com/xslim?sort=semver&label=version&color=blue)](https://github.com/spacemit-com/xslim/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-%3E%3D3.9-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-%3E%3D3.11-blue.svg)](https://www.python.org/)
 
 **XSlim** is a Post-Training Quantization (PTQ) tool developed by [SpacemiT](https://www.spacemit.com). It integrates chip-optimized quantization strategies and provides a unified interface for ONNX model quantization via JSON configuration files.
 
@@ -22,6 +22,7 @@
 
 ## Features
 
+- [Native PyTorch](doc/examples.md#torchao) supports W8A8, W4A8 and W4A4 PTQ and QAT for Conv2d and Linear with the built-in TorchAO frontend and a separate XSlimQuantizer. Initialize QAT from PTQ statistics with fixed scales or learned step sizes (LSQ).
 - [**Agent mode**](#agent-mode) lets dsh, Codex and Claude Code tune for accuracy and latency within a budget and produce a model you can rebuild independently
 - **INT8 / FP16 / Dynamic Quantization** – multiple precision levels for different deployment scenarios
 - **JSON-driven configuration** – simple, declarative quantization setup
@@ -35,6 +36,12 @@
 - **ONNX-based workflow** – built on the ONNX ecosystem
 
 ## Installation
+
+V3 supports dynamic INT8 for MatMul and Gemm with constant B. Choose [per-tensor or per-token activations](doc/examples.md#dynamic-token) without calibration.
+
+3.0 requires Python ≥3.11, ONNX ≥1.22.0 and <1.23, and ONNX Runtime ≥1.31.1 and <1.32. Keep your existing 2.x environment for Python 3.9/3.10. New graphs built with `xslim.make_onnx_model(graph)` default to opset 26. See [migration and opset selection](doc/configuration.md#v3) for existing models. The [v3 samples](samples/v3/) combine static, dynamic and weight-only INT8 with FP16 on different consumer edges.
+
+The default installation includes TorchAO and ONNXScript. XSlim 3.0 requires `torch==2.8.*`, `torchvision==0.23.*`, `torchao==0.13.0` and `onnxscript==0.7.2`. Use a separate environment if other projects require a different PyTorch version. Run `xslim torch capabilities --json` to check PT2E and ONNX export. Existing `xslim[torchao]` install commands still work.
 
 ```bash
 python -m pip install xslim
@@ -61,9 +68,19 @@ python -m pip install --upgrade build
 python -m build
 ```
 
+### Check your installation
+
+```bash
+xslim --version
+xslim capabilities --json
+xslim validate -i model.onnx --sample input.npy --json
+```
+
+Use `validate` directly on the source or exported ONNX model. Without a sample it checks the graph and session load only. Supply a preprocessed NPY or NPZ case to run inference. See [deployment checks](doc/examples.md#validate) for SpacemiT EP fallback diagnostics.
+
 ## Agent mode
 
-In the 2.2.0 development build, you can give **dsh, Codex or Claude Code** accuracy and performance targets, a device and a time budget. The agent uses the shared `xslim-tune` skill to choose candidates and adjust sensitive layers based on measurements. The XSlim CLI converts and evaluates models and saves the files needed for replay.
+With XSlim 3.0, you can give **dsh, Codex or Claude Code** accuracy and performance targets, a device and a time budget. The agent uses the shared `xslim-tune` skill to choose candidates and adjust sensitive layers based on measurements. The XSlim CLI converts and evaluates models and saves the files needed for replay.
 
 ### Enable the skill in a model project
 
@@ -84,7 +101,7 @@ Provide a floating-point ONNX model, representative samples and the preprocessin
 
 > Use `xslim-tune` to optimize `model.onnx`. The `data/` directory contains preprocessed calibration, tuning and independent validation sets with class labels. Target SpacemiT EP ORT Default on K3 with four threads. Keep the Top-1 drop within 0.5 percentage points of FP32 and P95 latency at or below 25 ms. Minimize P50 latency within one hour. Report accuracy, latency and model size for each candidate and deliver a passing model with replay commands.
 
-- The agent evaluates static INT8, dynamic INT8 and floating-point candidates separately. Either INT8 route can include FP16 and FP32 regions. Static INT8 requires calibration data.
+- V2 evaluates static and dynamic INT8 separately. A [v3 goal](samples/v3/goal.json) can authorize static, dynamic and weight-only INT8 in the same graph. Both support floating-point regions. Static regions require calibration inputs.
 - Start with a [classification goal](samples/v2/goal-task.json), a [numerical goal](samples/v2/goal-numeric.json) or a [COCO detection goal](samples/v2/goal-coco.json). For COCO evaluation install `python -m pip install ".[coco]"` and follow the [sample preparation guide](samples/README.md).
 - Use task metrics when available. If task evaluation is unavailable, compare outputs against FP32 on real inputs and mark task accuracy as unverified in the report.
 - For board acceptance, pass the matching EP library via `--ep-lib` on the target device. Host-only measurements leave board performance unverified. Only the `delivered` state confirms overall acceptance.
@@ -105,37 +122,26 @@ See [workspaces, acceptance and delivery](doc/agent_workflow.md) and [recipes an
 
 ### Python API
 
-Use `xslim.inspect_model(source)` to inspect the graph and `xslim.plan_model(source, config)` to preview precision decisions. `xslim.quantize_onnx_model` accepts both legacy configurations and [v2 precision policies](doc/configuration.md).
+See [frontends and migration](doc/frontends.md). Use `xslim.onnx` for floating ONNX models. For native PyTorch, import `XSlimQuantizer`, `prepare`, `convert` and `export_onnx` from `xslim.torch`.
 
 ```python
-import xslim
+from xslim import onnx as xs
 
-# Using a JSON config file
-xslim.quantize_onnx_model("config.json")
-
-# Using a dict
-config = {
-    "model_parameters": {
-        "onnx_model": "model.onnx",
-        "working_dir": "./output"
-    },
-    "calibration_parameters": {
-        "input_parameters": [{
-            "mean_value": [123.675, 116.28, 103.53],
-            "std_value": [58.395, 57.12, 57.375],
-            "color_format": "rgb",
-            "preprocess_file": "PT_IMAGENET",
-            "data_list_path": "./calib_img_list.txt"
-        }]
-    }
-}
-xslim.quantize_onnx_model(config)
-
-# You can also pass the model path and output path directly
-xslim.quantize_onnx_model("config.json", "input.onnx", "output.onnx")
+plan = xs.plan("model.onnx", preset="dynamic_int8")
+print(plan["coverage"])
+xs.quantize("model.onnx", output_path="int8.onnx", preset="dynamic_int8")
+xs.validate("int8.onnx", ["input.npy"])
 ```
 
-### Command Line
+```bash
+xslim plan -i model.onnx --preset dynamic_token --json
+xslim quantize -i model.onnx --preset dynamic_token -o token.onnx --json
+xslim migrate -c config.json -o compatible.json
+```
+
+### Compatibility commands
+
+`xslim.quantize_onnx_model(config, source, output)` remains available. The following config-free flags use whole-model backends. Operator coverage and domains may differ from the v3 presets above.
 
 ```bash
 # Installed CLI entry point

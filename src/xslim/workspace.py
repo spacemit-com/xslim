@@ -8,10 +8,11 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from .agent_v3 import authorize, build_environment, build_identity, knowledge_route, prepare_profiles
 from .bundle import checked_manifest, freeze, replay, sha256_file
 from .mixed import apply_plan, atomic_write, write_json
 from .policy import load_json, read_config
-from .precision import digest, inspect_model, plan_model, read_model
+from .precision import digest, inspect_model, plan_model, policy_digest, read_model
 
 
 def _data_identity(goal):
@@ -42,15 +43,23 @@ def _recommendations(profile, goal, root):
     store = KnowledgeStore(mode, readonly=True, project=root.parent)
     accuracy = goal["accuracy"]
     metric = accuracy.get("metric") if accuracy["kind"] == "task" else "worst_nmse"
+    routes = goal.get("routes")
+    if goal["schema_version"] == 2:
+        route = knowledge_route(goal["profiles"])
+        routes = [route] if route else []
     return {route: store.suggest(profile, route=route, metric=accuracy["kind"], metric_name=metric,
                                  environment=_environment(goal), capabilities=["fp16", "local_replay"])
-            for route in goal["routes"]}
+            for route in routes}
 
 
 def prepare(path):
     goal = load_json(path)
     base = Path(path).resolve().parent
-    if goal.get("schema_version") != 1 or not goal.get("routes") or not set(
+    if type(goal.get("schema_version")) is not int:
+        raise ValueError("Invalid goal schema")
+    if goal["schema_version"] == 2:
+        prepare_profiles(goal)
+    elif goal.get("schema_version") != 1 or not goal.get("routes") or not set(
             goal["routes"]) <= {"none", "dynamic", "static"}:
         raise ValueError("Invalid goal schema or routes")
     if goal.get("target", {}).get("runner") != "spacemit.ort_default":
@@ -70,6 +79,9 @@ def prepare(path):
     for split in ("calibration", "tuning", "validation", "labels", "annotations"):
         if goal["inputs"].get(split):
             goal["inputs"][split] = str((base / goal["inputs"][split]).resolve())
+    from .model_io import is_large_model
+    if is_large_model(goal["model"]):
+        raise ValueError("UNSUPPORTED_MODEL: use standalone conversion for disk-backed models")
     profile = inspect_model(goal["model"])
     identity = _data_identity(goal)
     state = {"run_id": uuid4().hex, "goal_digest": digest(goal), "data": identity, "source": profile["fingerprint"],
@@ -98,10 +110,16 @@ def _spend(root, state, goal, kind, reserve=0):
 
 def _patch(root, state, patch):
     parent = state["current"]
-    if not parent or patch.get("base_plan_digest") != parent or patch.get("schema_version") != 1:
+    if not parent or patch.get("base_plan_digest") != parent:
         raise ValueError("STALE_PLAN: a patch must reference the current plan")
     current = load_json(root / "plans" / f"{parent}.json")
     cfg = current["config"]
+    if patch.get("schema_version") != {2: 1, 3: 2}[current["plan"]["schema_version"]]:
+        raise ValueError("STALE_PLAN: patch version does not match the parent")
+    if current["plan"]["digest"] != parent or digest({k: v for k, v in current["plan"].items() if k != "digest"}) != parent:
+        raise ValueError("STALE_PLAN: modified parent")
+    if current["plan"]["schema_version"] == 3 and policy_digest(cfg) != current["plan"]["config_digest"]:
+        raise ValueError("STALE_PLAN: modified policy")
     rules = cfg["precision_policy"].setdefault("rules", [])
     groups = {n["group_id"]: n for n in current["plan"]["nodes"]}
     edits = patch.get("overrides")
@@ -111,6 +129,8 @@ def _patch(root, state, patch):
     for edit in edits:
         if set(edit) != {"group_id", "use"} or edit["group_id"] in seen:
             raise ValueError("Expected one use override per group")
+        if edit["group_id"] not in groups:
+            raise ValueError("STALE_PLAN: unknown group")
         node = groups[edit["group_id"]]
         seen.add(node["group_id"])
         if node["locked"] or edit["use"] not in node["allowed"]:
@@ -127,9 +147,8 @@ def _patch(root, state, patch):
 
 def _plan(root, state, goal, args):
     cfg = _patch(root, state, load_json(args.patch)) if args.patch else read_config(args.config)
-    route = cfg["precision_policy"]["int8_mode"]
-    if route not in goal["routes"]:
-        raise ValueError("ROUTE_CONFLICT: route excluded by this goal")
+    if cfg["model_parameters"].get("external_data") == "external":
+        raise ValueError("Workspace bundles require inline artifacts. Repack the verified export separately.")
     params = cfg["model_parameters"]
     if params.get("onnx_model", goal["model"]) != goal["model"]:
         raise ValueError("EVIDENCE_MISMATCH: different source model")
@@ -139,6 +158,7 @@ def _plan(root, state, goal, args):
         if any(i["data_list_path"] != goal["inputs"].get("calibration") for i in inputs):
             raise ValueError("EVIDENCE_MISMATCH: use calibration list from goal")
     plan = plan_model(goal["model"], cfg)
+    authorize(goal, cfg, plan)
     key = plan["digest"]
     path = root / "plans" / f"{key}.json"
     if not path.exists():
@@ -177,14 +197,28 @@ def _recover(root, state):
 
 def _quantize(root, state, goal, key):
     cached = key in state["candidates"]
+    record = load_json(root / "plans" / f"{key}.json")
+    cache = None
+    if goal["schema_version"] == 2:
+        if record["plan"]["digest"] != key or policy_digest(record["config"]) != record["plan"]["config_digest"]:
+            raise ValueError("STALE_PLAN: modified policy or plan")
+        environment = build_environment()
+        scope, build = build_identity(environment, state["data"], record["config"], record["plan"])
+        cache = root / "region-cache" / scope
+        if cached:
+            manifest = checked_manifest(_candidate(root, state, key) / "manifest.json")
+            if manifest.get("build_digest") != build:
+                raise ValueError("STALE_BUILD: conversion environment changed; start a fresh workspace")
     if not cached:
-        record = load_json(root / "plans" / f"{key}.json")
         m = read_model(goal["model"])
         plan = plan_model(m, record["config"])
+        authorize(goal, record["config"], plan)
         if plan != record["plan"] or plan["digest"] != key:
             raise ValueError("STALE_PLAN: regenerate a plan for this source")
         _spend(root, state, goal, "full_conversions", reserve=1)
-        out, report = apply_plan(m, plan, record["config"])
+        out, report = apply_plan(m, plan, record["config"], region_cache=cache)
+        if cache is not None:
+            report.update(build_digest=build, environment=environment, calibration_used=plan["calibration_required"])
         folder = root / "candidates" / key
         folder.parent.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
@@ -216,6 +250,12 @@ def _learn(root, state, key, goal):
         return
     if goal["accuracy"]["kind"] == "numeric" and not all(r.get("nmse_comparable") for r in (left, right)):
         return
+    if goal["schema_version"] == 2:
+        route = knowledge_route(goal["profiles"])
+        if not route:
+            return
+    else:
+        route = record["plan"]["int8_mode"]
     before = load_json(root / "plans" / f"{parent}.json")["plan"]
     after = record["plan"]
     changes = [i for i, (a, b) in enumerate(zip(before["nodes"], after["nodes"])) if a["profile"] != b["profile"]]
@@ -231,10 +271,15 @@ def _learn(root, state, key, goal):
         return
     mode = goal.get("knowledge", {}).get("mode", "shared_local")
     protocol = digest([state["data"]["tuning"], goal["accuracy"], goal["target"], right["backend"]])
+    previous = before["nodes"][index]["precision"]
+    use = after["nodes"][index]["precision"]
+    if "preserve" in (previous, use):
+        return
     event = {
         "run_id": state["run_id"], "trial_id": key, "model_fingerprint": state["source"],
-        "route": after["int8_mode"], "pattern": roles[0][0], "role": roles[0][1],
-        "previous": before["nodes"][index]["precision"], "use": after["nodes"][index]["precision"],
+        "route": route, "pattern": roles[0][0], "role": roles[0][1],
+        "previous": "int8" if previous.endswith("_int8") else previous,
+        "use": "int8" if use.endswith("_int8") else use,
         "metric": goal["accuracy"]["kind"], "metric_name": right["metric_name"], "direction": right["direction"],
         "environment": right["environment"], "status": "ok",
         "baseline": {"sample_count": left["sample_count"], "value": left["candidate"], "protocol_id": protocol},
@@ -263,8 +308,11 @@ def _verify(source, model, goal, ep_lib):
 
 def _contract(goal, data):
     from .evaluator import SESSION_CONFIG
-    return digest({"session_config": SESSION_CONFIG, "data": data, "accuracy": goal["accuracy"], "performance": goal.get("performance"),
-                   "target": goal["target"]})
+    contract = {"session_config": SESSION_CONFIG, "data": data, "accuracy": goal["accuracy"],
+                "performance": goal.get("performance"), "target": goal["target"]}
+    if goal.get("schema_version") == 2:
+        contract.update(profiles=goal["profiles"], allow_mixed=goal["allow_mixed"])
+    return digest(contract)
 
 
 def _preflight(goal, ep_lib):
@@ -272,7 +320,10 @@ def _preflight(goal, ep_lib):
     if not ep_lib:
         return {"state": "pending", "missing_evidence": ["SpacemiT EP library and device (--ep-lib)"]}
     try:
-        probe_device(ep_lib)
+        identity = probe_device(ep_lib)
+        for key in ("architecture", "ep_sha256", "ort_version"):
+            if key in goal["target"] and goal["target"][key] != identity[key]:
+                return {"state": "pending", "missing_evidence": [f"Target {key} mismatch: got {identity[key]}"]}
     except (OSError, RuntimeError, ValueError, AttributeError) as exc:
         return {"state": "pending", "missing_evidence": [str(exc)]}
     if goal["target"].get("runtime_precision_required"):
@@ -288,6 +339,8 @@ def _finalize(root, state, goal, key, folder, ep_lib):
     missing = _preflight(goal, ep_lib)
     if missing:
         return missing
+    if goal["schema_version"] == 2 and not goal.get("performance"):
+        raise ValueError("MISSING_INPUTS: add a performance contract to the goal before final validation")
     if not state.get("frozen"):
         for metric in ("full_conversions", "board_trials"):
             if state["used"][metric] >= goal.get("budget", {}).get(metric, math.inf):
@@ -309,6 +362,7 @@ def _finalize(root, state, goal, key, folder, ep_lib):
 
 
 def _export(state, folder, output):
+    from ._version import __version__
     out = Path(output)
     if state["state"] != "delivered":
         raise ValueError("Only an independently verified candidate is eligible for export")
@@ -326,7 +380,7 @@ def _export(state, folder, output):
         report = state["acceptance"]
         label = "业务精度未验证" if report["task_accuracy"] == "unverified" else "业务指标已测量"
         (dest / "report.md").write_text(
-            f"# XSlim 2.2.0\n\n{label}\n\nP50 {report['performance']['p50_ms']:.4f} ms, "
+            f"# XSlim {__version__}\n\n{label}\n\nP50 {report['performance']['p50_ms']:.4f} ms, "
             f"P95 {report['performance']['p95_ms']:.4f} ms\n\n"
             "Replay with the original model and manifest.json. See verify.json for measured evidence.\n",
             encoding="utf-8")
@@ -346,29 +400,42 @@ def _sensitivity(root, state, goal, parent, args):
     requested = args.groups.split(",") if args.groups else list(groups)
     if not set(requested) <= groups.keys() or len(set(requested)) != len(requested):
         raise ValueError("Expected unique known group IDs")
+    compare_profiles = args.mode == "profiles"
+    if compare_profiles:
+        if plan["schema_version"] != 3 or not args.profiles or args.restore:
+            raise ValueError("Profile analysis requires policy v3 and --profiles")
+        tokens = args.profiles.split(",")
+        if len(tokens) != len(set(tokens)) or not set(tokens) <= {"fp16", "fp32", "preserve", *goal["profiles"]}:
+            raise ValueError("Select unique profiles authorized by the goal")
+    elif not args.restore or args.profiles:
+        raise ValueError("Sensitivity analysis requires --restore")
+    else:
+        tokens = [args.restore]
     base = _candidate(root, state, parent)
     baseline = evaluate_pair(goal["model"], base / "model.onnx", goal)
     results, scores, excluded = {}, {}, {}
     stop = "exhausted"
-    for group in requested:
+    for group, token in ((g, t) for g in requested for t in tokens):
         n = groups[group]
-        if n["locked"] or args.restore not in n["allowed"] or n["precision"] == args.restore or (
-                n["precision"] == "fp32" and args.restore == "fp16"):
-            excluded[group] = "locked, already at or above target, or unsupported"
+        trial = f"{group}/{token}" if compare_profiles else group
+        if (n["locked"] or token not in n["allowed"] or n.get("use", n["precision"]) == token or
+                (not compare_profiles and n["precision"] == "fp32" and token == "fp16")):
+            excluded[trial] = "locked, unchanged, or unsupported"
             continue
         if len(results) >= args.max_trials or time.time() - state["started"] >= goal.get("budget", {}).get(
                 "wall_time_s", math.inf):
             stop = "budget"
             break
-        patch = {"schema_version": 1, "base_plan_digest": parent,
-                 "overrides": [{"group_id": group, "use": args.restore}]}
-        cfg = _patch(root, state, patch)
-        child = plan_model(goal["model"], cfg)
-        key = child["digest"]
-        path = root / "plans" / f"{key}.json"
-        if not path.exists():
-            write_json(path, {"plan": child, "config": cfg, "parent": parent})
+        patch = {"schema_version": goal["schema_version"], "base_plan_digest": parent,
+                 "overrides": [{"group_id": group, "use": token}]}
         try:
+            cfg = _patch(root, state, patch)
+            child = plan_model(goal["model"], cfg)
+            authorize(goal, cfg, child)
+            key = child["digest"]
+            path = root / "plans" / f"{key}.json"
+            if not path.exists():
+                write_json(path, {"plan": child, "config": cfg, "parent": parent})
             _spend(root, state, goal, "local_trials")
             artifact = _quantize(root, state, goal, key)
             measured = evaluate_pair(goal["model"], artifact["model"], goal)
@@ -376,11 +443,20 @@ def _sensitivity(root, state, goal, parent, args):
             if str(exc).startswith("BUDGET_EXHAUSTED"):
                 stop = "budget"
                 break
-            results[group] = {"error": str(exc)}
+            results[trial] = {"error": str(exc)}
             continue
         state["candidates"][key]["evaluation"] = measured
-        results[group] = {"candidate": key, "evaluation": measured}
-        scores[group] = measured["candidate"]
+        results[trial] = {"candidate": key, "evaluation": measured}
+        if compare_profiles:
+            results[trial]["patch"] = patch
+            if goal["accuracy"]["kind"] == "numeric" and not (
+                    measured.get("nmse_comparable") and baseline.get("nmse_comparable")):
+                excluded[trial] = "NMSE not comparable for zero reference"
+                continue
+            if not measured.get("passed"):
+                excluded[trial] = "acceptance criteria failed"
+                continue
+        scores[trial] = measured["candidate"]
     return {"parent": parent, "baseline": baseline, "restore": args.restore, "trials": results, "excluded": excluded,
             "stop_reason": stop, "ranking": sensitivity(baseline["candidate"], scores, direction=baseline["direction"])
             if scores else []}
@@ -481,6 +557,8 @@ def run(command, parser, argv):
         if inspect_model(args.input)["fingerprint"] != manifest["source_sha256"]:
             raise ValueError("EVIDENCE_MISMATCH: reference model changed")
         goal = load_json(args.goal)
+        if goal.get("schema_version") == 2:
+            prepare_profiles(goal)
         for field in ("tuning", "validation", "calibration", "labels", "annotations"):
             if field in goal["inputs"]:
                 goal["inputs"][field] = str(args.goal.parent / goal["inputs"][field])
@@ -492,8 +570,9 @@ def run(command, parser, argv):
         raise ValueError(f"Unknown command {command}")
     parser.add_argument("--workspace", type=Path, required=True)
     if command == "analyze":
-        parser.add_argument("--mode", choices=["sensitivity"], required=True)
-        parser.add_argument("--restore", choices=["fp16", "fp32"], required=True)
+        parser.add_argument("--mode", choices=["sensitivity", "profiles"], required=True)
+        parser.add_argument("--restore", choices=["fp16", "fp32"])
+        parser.add_argument("--profiles", help="Comma-separated v3 profile names to compare per group")
         parser.add_argument("--groups")
         parser.add_argument("--max-trials", type=int, default=8)
     if command == "search-local":

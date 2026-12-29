@@ -1,6 +1,6 @@
 ---
 name: experience-management
-description: 在 XSlim 2.2.0 开发期只读检索、核验并在授权后沉淀脱敏工程经验，强制执行证据分级、独立模型复核与失效回退。
+description: 在 XSlim 开发期只读检索、核验并在授权后沉淀脱敏工程经验，强制执行证据分级、独立模型复核与失效回退。
 ---
 
 # 经验检索与维护

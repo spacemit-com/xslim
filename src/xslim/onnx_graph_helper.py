@@ -484,10 +484,10 @@ def format_onnx_model(
 
     if sim_en:
         logger.info("simplify onnx model...")
-    try:
-        onnx_model = optimize_onnx_model(onnx_model)
-    except Exception as e:
-        logger.warning("simplify onnx model error and skip. {}".format(e))
+        try:
+            onnx_model = optimize_onnx_model(onnx_model)
+        except Exception as e:
+            logger.warning("simplify onnx model error and skip. {}".format(e))
 
     try:
         onnx_model = infer_onnx_model(onnx_model)

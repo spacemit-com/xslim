@@ -9,6 +9,7 @@ from pathlib import Path
 import onnx
 from onnx import TensorProto as T
 
+from .model_io import external_fingerprint, has_external_data, is_large_model, read_header, read_model
 from .policy import read_config
 from .static_region import STATIC_OPS, validate_static_profile
 
@@ -34,16 +35,38 @@ def digest(value):
     return hashlib.sha256(data).hexdigest()
 
 
-def read_model(source):
-    if isinstance(source, onnx.ModelProto):
-        m = source
-    elif isinstance(source, (str, Path)):
-        m = onnx.load(str(source))
-    else:
-        raise ValueError("MISSING_INPUTS: supply an ONNX model")
-    if m.ByteSize() >= 2_000_000_000:
-        raise ValueError("UNSUPPORTED_MODEL: v2 in-memory planning requires a model below 2 GB")
-    return m
+def policy_digest(cfg):
+    """An explicit opset constrains future edits even when it equals today's source version."""
+    settings = {k: v for k, v in cfg.items() if k != "model_parameters"}
+    options = {k: v for k, v in cfg.get("model_parameters", {}).items()
+               if k not in {"onnx_model", "output_prefix", "working_dir", "external_data"}}
+    return digest([settings, options])
+
+
+def _load_for_planning(source):
+    header = read_header(source)
+    if is_large_model(source, header):
+        if not isinstance(source, (str, Path)):
+            raise ValueError("UNSUPPORTED_MODEL: use a file with external data for large models")
+        return header, True
+    return (read_model(source) if has_external_data(header) else header), False
+
+
+def fixed_weights(graph, *, include_literals):
+    """Expose tensor-valued Constant outputs without rewriting source node IDs."""
+    tensors = {w.name: w for w in graph.initializer}
+    if include_literals:
+        for node in graph.node:
+            if (node.domain not in ("", "ai.onnx") or node.op_type != "Constant"
+                    or len(node.output) != 1 or len(node.attribute) != 1):
+                continue
+            attr = node.attribute[0]
+            if attr.name == "value" and attr.type == onnx.AttributeProto.TENSOR and attr.t.data_type == T.FLOAT:
+                value = onnx.TensorProto()
+                value.CopyFrom(attr.t)
+                value.name = node.output[0]
+                tensors[value.name] = value
+    return tensors
 
 
 def value_types(model):
@@ -61,10 +84,14 @@ def _describe(t):
 
 
 def inspect_model(source):
+    m, large = _load_for_planning(source)
+    return _inspect(m, source if large else None)
+
+
+def _inspect(m, external=None):
     from .structure import inspect_structure
 
-    m = read_model(source)
-    identity = hashlib.sha256(m.SerializeToString(deterministic=True)).hexdigest()
+    identity = external_fingerprint(external, m) if external else hashlib.sha256(m.SerializeToString(deterministic=True)).hexdigest()
     weights = {w.name for w in m.graph.initializer}
     inputs = {v.name for v in m.graph.input}
     fixed = {w.name: prod(w.dims) for w in m.graph.initializer
@@ -162,6 +189,20 @@ def _match(rule, nodes, ids, names, constants, parents, children):
         return 4, [ids[m["node_id"]]] if m["node_id"] in ids else []
     if "name" in m:
         return 4, [find(m["name"])]
+    if "tensor_range" in m:
+        sg = m["tensor_range"]
+        targets = set(sg["to"])
+        seeds = set(sg["from"])
+        consumers = {x for n in nodes for x in n.input if x}
+        producers = {x: i for i, n in enumerate(nodes) for x in n.output if x}
+        if not targets <= producers.keys() or not seeds <= consumers:
+            raise ValueError(f"UNMATCHED_RULE: {rule['id']} has unknown tensor boundaries")
+        starts = {i for i, n in enumerate(nodes) if seeds.intersection(n.input)}
+        ends = {producers[x] for x in targets}
+        hit = _closure(starts, children) & _closure(ends, parents)
+        if not ends <= hit or not seeds <= {x for i in hit for x in nodes[i].input}:
+            raise ValueError(f"UNMATCHED_RULE: {rule['id']} has disconnected tensor boundaries")
+        return 3, sorted(hit)
     if "subgraph" in m:
         sg = m["subgraph"]
         starts = {find(n) for n in sg["from"]}
@@ -265,14 +306,21 @@ def plan_model(source, config):
     """Return an executable decision per source node without running calibration."""
     cfg = read_config(config)
     policy = cfg["precision_policy"]
-    route = policy["int8_mode"]
-    m = read_model(source)
+    v3 = cfg["schema_version"] == 3
+    route = None if v3 else policy["int8_mode"]
+    params = cfg["model_parameters"]
+    extended = v3 and params.get("operator_set") != "v2"
+    preserve = params.get("domain_policy") == "preserve"
+    m, large = _load_for_planning(source) if v3 else (read_model(source), False)
+    if v3:
+        from .precision_v3 import describe_plan, dynamic_supported, resolve, source_opset
+        version = source_opset(m, preserve=preserve)
     nodes = m.graph.node
     for node in nodes:
         if node.domain in ("", "ai.onnx", "com.microsoft") and (
                 node.op_type in QUANTIZED or node.op_type.startswith("QLinear")):
             raise ValueError(f"ROUTE_CONFLICT: {node.op_type} requires a floating source")
-    profile = inspect_model(m)
+    profile = _inspect(m, source if large else None)
     parents, children = _edges(nodes)
     names = defaultdict(list)
     ids = {}
@@ -280,10 +328,21 @@ def plan_model(source, config):
         names[n.name].append(i)
         ids[profile["nodes"][i]["id"]] = i
     graph_inputs = {x.name for x in m.graph.input}
-    constants = {w.name: w for w in m.graph.initializer if w.name not in graph_inputs}
+    constants = {k: w for k, w in fixed_weights(m.graph, include_literals=extended).items() if k not in graph_inputs}
     overridable = graph_inputs.intersection(w.name for w in m.graph.initializer)
-    types = value_types(onnx.shape_inference.infer_shapes(m, check_type=True))
-    capabilities = [_capability(n, types, constants, route) for n in nodes]
+    inferred = onnx.shape_inference.infer_shapes(m, check_type=True)
+    types = value_types(inferred)
+    capabilities = [_capability(n, types, constants, route or "none") for n in nodes]
+    if extended:
+        for i, n in enumerate(nodes):
+            if (n.domain in ("", "ai.onnx") and n.op_type == "LayerNormalization" and version >= 17
+                    and len(n.output) == 1 and all(types.get(x) == T.FLOAT for x in (*n.input, *n.output) if x)):
+                capabilities[i].append("fp16")
+            if n.op_type == "Conv" and len(n.input) >= 2 and n.input[1] in constants:
+                profile["nodes"][i]["conv_weight_elements"] = prod(constants[n.input[1]].dims)
+    if v3:
+        shapes = {t.name: _describe(t)["shape"] for t in (*inferred.graph.input, *inferred.graph.value_info)}
+        shapes.update({t.name: list(t.dims) for t in inferred.graph.initializer})
     matches = defaultdict(list)
     excluded = {}
     for rule in policy.get("rules", []):
@@ -291,19 +350,54 @@ def plan_model(source, config):
         if not hit:
             raise ValueError(f"UNMATCHED_RULE: {rule['id']}")
         preserved = [i for i in hit if capabilities[i] == ["preserve"]]
+        if v3 and rule["use"] == "preserve":
+            preserved = []
         if len(preserved) == len(hit):
             raise ValueError(f"UNSUPPORTED: {rule['id']} matched only protected structural or non-float ports")
         if preserved:
             excluded[rule["id"]] = [profile["nodes"][i]["id"] for i in preserved]
+        protected = set(preserved)
         for i in hit:
-            if capabilities[i] != ["preserve"]:
+            if i not in protected:
                 matches[i].append((rank, rule))
     decisions = profile["nodes"]
     for i, n in enumerate(nodes):
         choices = capabilities[i]
+        if v3:
+            if extended:
+                from .static_region import static_capable
+                static = ["int8"] if static_capable(n, types, constants, version) else []
+            else:
+                static = _capability(n, types, constants, "static")
+            routes = {"static": static, "dynamic": (extended or n.op_type == "MatMul")
+                      and dynamic_supported(n, types, shapes, constants, MAX_DYNAMIC_K)}
+            decisions[i].update(resolve(n, policy, matches[i], dict(routes, none=choices), types,
+                                        constants, overridable), group_id="g_" + decisions[i]["id"][2:])
+            continue
         spec, rules, locked, allowed, fallback = _resolve(n, choices, policy, matches[i], constants, overridable)
         decisions[i].update(precision=spec["mode"], profile=spec, rules=rules, locked=locked,
                             allowed=allowed, fallback_from=fallback, group_id="g_" + decisions[i]["id"][2:])
+    if v3:
+        indices = [i for i, n in enumerate(decisions) if n["precision"] == "static_int8"]
+        regions = _partition(indices, parents, children)
+        if extended and regions:
+            from .static_region import split_static_regions
+            regions = split_static_regions(nodes, regions)
+        plan = describe_plan(decisions, regions, types, constants, version, cfg)
+        if any(a.type in (a.GRAPH, a.GRAPHS) for n in nodes for a in n.attribute) and (
+                set(plan["modes"]) - {"fp32", "preserve"} or plan["target_opset"] != version):
+            raise ValueError("UNSUPPORTED_REGION: nested graphs support unchanged pass-through only")
+        if large:
+            if plan["target_opset"] != version or {"static_int8", "fp16"}.intersection(plan["modes"]):
+                raise ValueError("UNSUPPORTED_MODEL: disk-backed plans require unchanged opset and dynamic, W8 or float pass-through")
+            if params.get("external_data") == "inline":
+                raise ValueError("UNSUPPORTED_MODEL: use external data for large models")
+            plan["disk_backed"] = True
+        # File placement is not a numerical choice. Bind data and environment at build time.
+        plan.update(fingerprint=profile["fingerprint"], nodes=decisions, excluded_structural_nodes=excluded,
+                    config_digest=policy_digest(cfg))
+        plan["digest"] = digest(plan)
+        return plan
     indices = [i for i, n in enumerate(decisions) if route == "static" and n["precision"] == "int8"]
     plan = {"schema_version": 2, "fingerprint": profile["fingerprint"], "int8_mode": route, "nodes": decisions,
             "excluded_structural_nodes": excluded,

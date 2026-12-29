@@ -2,7 +2,7 @@
 
 [中文版](examples_zh.md) | English
 
-Step-by-step examples for the most common XSlim quantization scenarios. All examples assume XSlim is installed (`python -m pip install xslim`) and an ONNX model is available.
+Step-by-step examples for the most common XSlim quantization scenarios. The ONNX examples assume XSlim is installed (`python -m pip install xslim`) and an ONNX model is available.
 
 Ready-to-run versions of these examples can be found in the [samples](../samples/) directory.
 
@@ -388,3 +388,155 @@ xslim quantize -c float.json -o converted.onnx --json
 For a multi-input workspace, save each preprocessed batch with `np.savez("case.npz", x=x, mask=mask)`, using the real ONNX input names. List these archives in `inputs.calibration`. In the static configuration use two entries in `calibration_parameters.input_parameters`, one for `x` and one for `mask`. Give both entries `file_type: "npz"` and the same `data_list_path`. See [static inputs](static_region.md).
 
 Use the [COCO goal](../samples/v2/goal-coco.json) with the [split helper](../samples/v2/prepare_coco.py) and the [detection contract](evaluator_v2.md).
+
+## TorchAO
+
+The native frontend captures an FP32 module and a tuple of example inputs with `torch.export.export(strict=True)`. Reload a clean model for each trial since capture may share parameters. Here the calibration iterator yields input tensors. PTQ uses eval mode. For QAT the train callback creates an optimizer after preparation and backpropagates the task loss. Disabling observers keeps fake quantization active.
+
+
+```python
+import torch
+from xslim.torch import XSlimQuantizer, prepare, convert
+from torchao.quantization.pt2e import disable_observer
+
+def int8(model, example, calibration, train=None):
+    qat = train is not None
+    quantizer = XSlimQuantizer(is_qat=qat)
+    prepared = prepare(model.train(qat), (example,), quantizer=quantizer, freeze_bn=qat)
+    with torch.no_grad():
+        for x in calibration:
+            prepared(x)
+    if qat:
+        prepared.apply(disable_observer)
+        train(prepared)
+    return convert(prepared), quantizer.decisions
+```
+
+Convolution (including grouped and depthwise) and Linear use signed INT8 with symmetric per-output-channel weights and affine per-tensor activations, both in [-128, 127]. Bias and graph I/O remain floating point. Residual addition and branches do not force shared parameters. Pass `exclude_modules=("classifier",)` to the quantizer to skip a subtree. Inspect `decisions` for annotation coverage and profile the runtime for actual execution precision.
+
+TorchAO 0.13 rewrites training Conv-BN literals. Default QAT accepts standard training Conv-BN (numeric padding, eps=1e-5, momentum=0.1). Conv-BN with string padding requires frozen statistics. Use `freeze_bn=True` to fold Conv-BN with its original running statistics and epsilon before short fine-tuning. This does not train nonstandard BN statistics. Unsafe folds with shared convolution parameters or multiple consumers raise errors. Set training-dependent control flow such as stochastic depth before capture, as switching the graph to eval cannot restore arbitrary branches. See the [three-classifier example](../samples/README.md#torchao).
+
+### Initialize QAT with PTQ statistics
+
+Use the imports above. Calibration collects activation histograms and per-output-channel weight ranges with fake quantization off. Disable dropout and stochastic depth before capture when appropriate. This example uses a classification loss.
+
+```python
+q = XSlimQuantizer(is_qat=True, qparam_init="ptq", qparam_update="lsq")
+prepared = prepare(model.train(), (example,), quantizer=q, freeze_bn=True)
+with torch.no_grad():
+    for x in calibration:
+        prepared(x)
+q.initialize_qat(prepared)
+optimizer = torch.optim.SGD(prepared.parameters(), lr=1e-5, momentum=0.9)
+for x, labels in train_loader:
+    optimizer.zero_grad(set_to_none=True)
+    loss = torch.nn.functional.cross_entropy(prepared(x), labels)
+    loss.backward()
+    optimizer.step()
+converted = convert(prepared)
+```
+
+Use `qparam_update="frozen"` for fixed scales while still training the model weights. Call `initialize_qat` once before optimizer construction to replace the observers in place and register LSQ scales. Calling `disable_observer` alone cannot switch the graph to QAT. Do not re-enable the frozen observers. For checkpoint reloads, initialize the same training stage and policy before loading the training state.
+
+### Export W4A8 and W4A4
+
+Use the imports above. Change activation_bits to 8 for W4A8. For QAT, pass the same bit settings to the previous training example, run `initialize_qat` after calibration and export only after `convert`.
+
+```python
+from xslim.torch import XSlimQuantizer, export_onnx
+
+q = XSlimQuantizer(weight_bits=4, activation_bits=4)
+p = prepare(model.eval(), (example,), quantizer=q)
+with torch.no_grad():
+    for x in calibration:
+        p(x)
+converted = convert(p)
+export_onnx(converted, (example,), "w4a4.onnx", input_names=["image"])
+```
+
+PyTorch stores 4-bit codes in INT8 tensors. Plain torch.onnx.export can lose A4 clipping. Here `export_onnx` reads the converted graph's actual ranges, uses opset 21 for W4, encodes weights and corresponding zero points as INT4 and selects INT4 zero points for A4 Q/DQ. W8A8 keeps opset 18. This supports single-file, statically quantized graphs with one precision policy. Choose a fresh output path.
+
+Use the following optimization level for W4A4 on ORT 1.31.1 CPU. More aggressive defaults can propagate INT4 into unsupported pooling operators or fail during Clip fusion. Profile actual kernel precision separately. For the XSlim comparison, also disable the bias rewrite to keep the original FP32 bias. The example matches the CPU evaluation settings for this experiment.
+
+```python
+import onnxruntime as ort
+
+options = ort.SessionOptions()
+options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+options.intra_op_num_threads = 2
+options.inter_op_num_threads = 1
+options.add_session_config_entry("optimization.disable_specified_optimizers", "WeightBiasQuantization")
+options.add_session_config_entry("session.qdqisint8allowed", "1")
+options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+options.add_session_config_entry("session.inter_op.allow_spinning", "0")
+session = ort.InferenceSession("w4a4.onnx", options, providers=["CPUExecutionProvider"])
+```
+
+<a id="v3"></a>
+## Standard dynamic INT8 and mixed profiles
+
+Run from the repository root. The dynamic sample uses weight-only INT8 when dynamic MatMul is ineligible and FP32 otherwise. It needs no calibration. Remove `compact` from fallback for a dynamic-only comparison.
+
+```bash
+xslim plan -c samples/v3/dynamic.json -i model.onnx --json
+xslim quantize -c samples/v3/dynamic.json -i model.onnx -o output/dynamic.onnx --json
+```
+
+```python
+import xslim
+plan = xslim.onnx.plan("model.onnx", "samples/v3/dynamic.json")
+print(plan["coverage"], plan["target_opset"])
+xslim.onnx.quantize("model.onnx", "samples/v3/dynamic.json", "output/python.onnx")
+```
+
+For the [mixed example](../samples/v3/mixed.json), copy the JSON next to a classifier with an `image` input, Conv, constant-B MatMul, Gemm and Add. Provide preprocessed NPY tensors under `data/` and one relative filename per line in `data/calibration.txt`. Adapt the rules and names to your graph. Run `xslim quantize -c mixed.json -o mixed.onnx --json`. Inspect `mixed.plan.json` for decisions and `mixed.report.json` for realized operators, INT8 code storage and calibration evidence. See the [workspace example](agent_workflow.md#v3).
+
+<a id="dynamic-token"></a>
+## Dynamic Gemm and per-token activations
+
+```bash
+xslim quantize -c samples/v3/dynamic.json -i model.onnx -o tensor.onnx --json
+xslim quantize -c samples/v3/dynamic_token.json -i model.onnx -o token.onnx --json
+```
+
+The samples change only the activation setting. Both use dynamic INT8 for eligible Gemm and MatMul operators, then weight-only or FP32 fallback. To select different modes within one graph, bind projection rules to two profiles.
+
+```json
+{
+  "schema_version": 3,
+  "precision_policy": {
+    "default": "fp32",
+    "profiles": {
+      "whole": {"mode": "dynamic_int8", "activation": {"granularity": "per_tensor"}},
+      "rows": {"mode": "dynamic_int8", "activation": {"granularity": "per_token"}}
+    },
+    "rules": [
+      {"id": "attention", "match": {"op_type": "MatMul", "constant_inputs": [1]}, "use": "rows"},
+      {"id": "classifier", "match": {"op_type": "Gemm"}, "use": "whole"}
+    ]
+  }
+}
+```
+
+Inspect the `dynamic_activations` counts in the plan and the `source_op_type`, `activation_granularity`, `activation_scale` and `activation_zero_point` entries in the report. These last two fields are graph value names, computed at runtime. For deployment check the actual provider assignments. Per-token reductions, row quantization and integer zero-point correction can prevent the fused per-tensor path and require CPU fallback.
+
+<a id="validate"></a>
+## Validate a deployment artifact
+
+Run from the source root with an eligible floating model and its preprocessed input. Keep the target opset identical in planning and conversion. Compare the plan digest against the conversion result before using the report.
+
+```bash
+xslim plan -c samples/v3/dynamic.json -i model.onnx --opset 24 --json
+xslim quantize -c samples/v3/dynamic.json -i model.onnx -o out/model.onnx --opset 24 --json
+xslim validate -i out/model.onnx --json
+xslim validate -i out/model.onnx --sample input.npy --json
+```
+
+For a multi-input model, use an NPZ archive per case with one array for each input. To check several shapes on the target, set `SPACEMIT_EP_LIB` to its installed library and run the unchanged artifact.
+
+```bash
+xslim validate -i encoder.onnx --sample short.npz --sample long.npz \
+  --ep-lib "$SPACEMIT_EP_LIB" --cpu-fallback report --json
+```
+
+Review `result.partitions` for each shape and repeat with `--cpu-fallback forbid` if CPU fallback is unacceptable. When an optimization affects loading, compare with `--optimization-level basic` for diagnosis, then validate with the actual deployment settings. Use the workspace evaluator for task accuracy and latency.

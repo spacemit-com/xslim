@@ -1,8 +1,10 @@
 # Copyright (c) 2026 SpacemiT. All rights reserved.
 """Collect FP32 reference boundaries, quantize and splice only selected ONNX regions."""
 
+from collections import Counter
 from copy import deepcopy
 from graphlib import TopologicalSorter
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryFile
 
@@ -10,16 +12,72 @@ import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
 
+from .static_domains import (DOMAIN_OPS, INTEGER_DOMAIN_OPS, calibrate_domain, check_domain_node,
+                             lower_domains, observation_names)
+
+
 _DENSE = frozenset({"Conv", "Gemm", "MatMul", "ConvTranspose"})
 STATIC_OPS = _DENSE | {"Add", "Mul", "Sub", "Relu"}
+V3_STATIC_OPS = STATIC_OPS | DOMAIN_OPS
 
 
-def validate_static_profile(node, profile, constants, overridable):
+def static_capable(node, types, constants, opset):
+    """Only the data ports inherit INT8. Index/shape and normalization parameters remain typed."""
+    op = node.op_type
+    if (node.domain not in ("", "ai.onnx") or op not in V3_STATIC_OPS or not node.input or not node.output or
+            types.get(node.input[0]) != TensorProto.FLOAT or
+            any(types.get(x) != TensorProto.FLOAT for x in node.output if x)):
+        return False
+    # A constant-only layout node may be a weight alias. It has no activation
+    # to calibrate. Leave it to constant folding before the user plans the graph.
+    if all(x in constants for x in node.input if x):
+        return False
+    if op in STATIC_OPS:
+        return (all(types.get(x) == TensorProto.FLOAT for x in node.input if x) and
+                (op not in _DENSE or len(node.input) > 1 and node.input[1] in constants))
+    # Extra MaxPool indices can change when quantization creates ties. Norm statistics
+    # are observable outputs as well, so neither case can silently inherit static INT8.
+    if op != "Split" and len(node.output) != 1:
+        return False
+    if not onnx.defs.has(op, opset):
+        return False
+    if op in ("Gather", "GatherElements", "Slice"):
+        return all(types.get(x) in (TensorProto.INT32, TensorProto.INT64) for x in node.input[1:] if x)
+    if op == "Pad":
+        return all(types.get(x) == (TensorProto.FLOAT if i == 2 else TensorProto.INT64)
+                   for i, x in enumerate(node.input) if i and x)
+    if op == "Resize":
+        return all(types.get(x) == (TensorProto.INT64 if i == 3 else TensorProto.FLOAT)
+                   for i, x in enumerate(node.input) if i and x)
+    controls = (op in INTEGER_DOMAIN_OPS and op != "Concat") or op == "ReduceMean"
+    expected = TensorProto.INT64 if controls else TensorProto.FLOAT
+    return all(types.get(x) == expected for x in node.input[1:] if x)
+
+
+def split_static_regions(nodes, regions):
+    """Keep PPQ blocks intact between typed ONNX boundaries, in source-topological order."""
+    groups = []
+    for region in regions:
+        block = []
+        for i in region:
+            if nodes[i].op_type in DOMAIN_OPS:
+                if block:
+                    groups.append(block)
+                    block = []
+                groups.append([i])
+            else:
+                block.append(i)
+        if block:
+            groups.append(block)
+    return groups
+
+
+def validate_static_profile(node, profile, constants, overridable, *, v3=False):
     """Check backend constraints before loading PPQ or any calibration input."""
     if node.domain not in ("", "ai.onnx") or profile.get("mode", "int8") != "int8":
         raise ValueError(f"UNSUPPORTED_REGION: expected a static ONNX op at {node.name}")
     dense = node.op_type in _DENSE
-    if node.op_type not in STATIC_OPS:
+    if node.op_type not in (V3_STATIC_OPS if v3 else STATIC_OPS):
         raise ValueError(f"UNSUPPORTED_REGION: static INT8 for {node.op_type} at {node.name}")
     if any(name in overridable for name in node.input):
         raise ValueError(f"UNSUPPORTED_REGION: cannot freeze an overridable initializer at {node.name}")
@@ -58,7 +116,7 @@ def _backend_calibration(calibration):
     return {**calibration, "input_parameters": [dict(item, file_type="npy") for item in inputs]}
 
 
-def _source_batches(model, settings, input_configs):
+def _source_batches(model, settings, input_configs, *, broadcast_single=False):
     from .calibration_helper import CalibrationCollect
     from .evaluator import load_sample
 
@@ -86,6 +144,12 @@ def _source_batches(model, settings, input_configs):
         if not param.input_shape:
             param.input_shape = [d.dim_value if d.HasField("dim_value") else None for d in dtype.shape.dim]
     lengths = {len(rows) for rows in sources.values()}
+    single = set()
+    if broadcast_single and len(lengths) > 1 and 1 in lengths:
+        count = max(lengths)
+        single = {k for k, v in sources.items() if len(v) == 1}
+        sources = {k: v * count if k in single else v for k, v in sources.items()}
+        lengths.discard(1)
     if len(lengths) != 1 or 0 in lengths:
         raise ValueError("Calibration lists must have the same nonzero sample count")
     batch_size = calibration.calibration_batch_size
@@ -120,6 +184,10 @@ def _source_batches(model, settings, input_configs):
                     raise ValueError(f"Expected {param.dtype} calibration data for {name}")
                 if values[0].ndim == len(dims) - 1:
                     arr = np.stack(values)
+                elif (name in single and len(dims) == values[0].ndim and
+                      all(d.HasField("dim_value") and d.dim_value == size for d, size in zip(dims, values[0].shape))):
+                    # An unbatched fixed-size input, such as a public Reshape shape, stays one tensor.
+                    arr = values[0]
                 else:
                     arr = values[0] if len(values) == 1 else np.concatenate(values, axis=0)
             if len(dims) != arr.ndim or any(d.HasField("dim_value") and d.dim_value != s
@@ -135,7 +203,9 @@ def _boundary_batches(model, feeds, requests):
     """Run the union of the requested FP32 prefixes once and replay one region at a time."""
     inputs = [v.name for v in model.graph.input]
     required = dict.fromkeys(name for names in requests for name in names)
-    targets = [name for name in required if name not in inputs]
+    fixed = {w.name: numpy_helper.to_array(w) for w in model.graph.initializer
+             if w.name in required and w.name not in inputs}
+    targets = [name for name in required if name not in inputs and name not in fixed]
     if targets:
         from .calibration_v2.replay import session
         reference = session(onnx.utils.Extractor(model).extract_model(inputs, targets))
@@ -147,6 +217,7 @@ def _boundary_batches(model, feeds, requests):
                 feed.update(zip(targets, reference.run(targets, feed)))
                 if not all(feed[t].size and np.isfinite(feed[t]).all() for t in targets):
                     raise ValueError("Empty or nonfinite region input")
+            feed.update(fixed)
             if len(requests) == 1:
                 batches.append({name: feed[name] for name in required})
             else:
@@ -281,8 +352,11 @@ def _splice(fragment, original, indices, prefix):
     return patches
 
 
-def _reuse_boundaries(graph, reports, prefix):
+def _reuse_boundaries(graph, reports, prefix, *, v3=False):
     """Share equivalent activation pairs without changing a public or source-graph port."""
+    params = {w.name: w for w in graph.initializer} if v3 else {}
+    uses = Counter(x for n in graph.node for x in n.input)
+    uses.update(out.name for out in graph.output)
     domains = {d["node"]: d for report in reports for d in report["domains"]}
     pending, shared, remap = {}, {}, {}
     removed = set()
@@ -297,32 +371,96 @@ def _reuse_boundaries(graph, reports, prefix):
         elif node.op_type == "DequantizeLinear" and node.input[0] in pending:
             q, key = pending[node.input[0]]
             x, y = q.input[0], node.output[0]
-            if (x, key) in shared and y.startswith(prefix):
+            if (x, key) in shared and y.startswith(prefix) and (not v3 or uses[q.output[0]] == 1):
                 remap[y] = shared[x, key]
                 domains[q.name]["reused_tensor"] = remap[y]
                 removed.update((q.name, node.name))
             else:
                 shared[x, key] = shared[y, key] = y
+        elif v3 and node.op_type == "DequantizeLinear" and len(node.input) == 3:
+            # Byte operators and previously lowered progressive regions may have a
+            # DQ without a local Q. Reuse only the exact same scalar affine map.
+            data, s, z = node.input
+            if (data not in params and s in params and z in params and
+                    not params[s].dims and not params[z].dims):
+                scale, zero = (numpy_helper.to_array(params[name]) for name in (s, z))
+                key = (str(zero.dtype), scale.item(), zero.item())
+                shared[node.output[0], key] = node.output[0]
     if removed:
         kept = [n for n in graph.node if n.name not in removed]
         del graph.node[:]
         graph.node.extend(kept)
 
 
-def convert_static_regions(model, regions, profiles, config, report=None):
+def _quantize_fragment(fragment, profiles, batches, settings, config, cache):
+    """A workspace scopes the cache to a build. Bind each fragment to its actual ordered input tensors."""
+    native = isinstance(fragment, onnx.NodeProto)
+
+    def run():
+        if native:
+            return None, calibrate_domain(fragment, profiles[fragment.name], batches, config)
+        from .static_ppq import quantize_region
+        return quantize_region(fragment, profiles, batches, settings)
+
+    if cache is None:
+        return (*run(), {"cache": "disabled"})
+
+    from .evaluator import tensor_fingerprint
+    from .mixed import atomic_write, write_json
+    from .policy import load_json
+    from .precision import digest
+
+    key = digest({
+        "fragment": sha256(fragment.SerializeToString(deterministic=True)).hexdigest(),
+        "profiles": profiles,
+        "calibration": config["calibration_parameters"],
+        "quantization": config.get("quantization_parameters", {}),
+        "feeds": [tensor_fingerprint(feed) for feed in batches],
+    })
+    graph_path = Path(cache) / f"{key}.onnx"
+    record_path = graph_path.with_suffix(".json")
+    if record_path.is_file():
+        error = f"EVIDENCE_MISMATCH: changed static region cache {key}"
+        try:
+            record = load_json(record_path)
+            data = b"" if native else graph_path.read_bytes()
+            checksum = digest([key, sha256(data).hexdigest(), record["selections"]])
+            if checksum != record["checksum"]:
+                raise ValueError(error)
+        except (KeyError, OSError, TypeError, ValueError) as exc:
+            raise ValueError(error) from exc
+        quantized = None if native else onnx.load_model_from_string(data)
+        return quantized, record["selections"], {"cache": "hit", "cache_key": key}
+
+    quantized, choices = run()
+    # Cache activation statistics only. The actual incoming domain is resolved at splice time.
+    data = b"" if native else quantized.SerializeToString(deterministic=True)
+    # The workspace serializes writers. The manifest is the commit marker for interrupted conversions.
+    if not native:
+        atomic_write(graph_path, data)
+    write_json(record_path, {"checksum": digest([key, sha256(data).hexdigest(), choices]), "selections": choices})
+    return quantized, choices, {"cache": "miss", "cache_key": key}
+
+
+def convert_static_regions(model, regions, profiles, config, report=None, *, region_cache=None, all_profiles=None):
     """Return a new model with static QDQ fragments in the original source order."""
     if not regions:
         return deepcopy(model)
+    from .precision import fixed_weights
+
     graph = model.graph
-    params = {p.name: p for p in graph.initializer}
+    v3 = config.get("schema_version") == 3
+    extended = v3 and config.get("model_parameters", {}).get("operator_set") != "v2"
+    if extended:
+        regions = split_static_regions(graph.node, regions)
+    params = fixed_weights(graph, include_literals=extended)
     overridable = params.keys() & {v.name for v in graph.input}
     for region in regions:
         for i in region:
-            validate_static_profile(graph.node[i], profiles.get(i, {}), params, overridable)
+            validate_static_profile(graph.node[i], profiles.get(i, {}), params, overridable, v3=extended)
     if not config.get("calibration_parameters", {}).get("input_parameters"):
         raise ValueError("MISSING_INPUTS: real calibration data required for static INT8")
 
-    from .static_ppq import quantize_region
     from .xslim_setting import XSlimSettingFactory
 
     settings = XSlimSettingFactory.from_json({
@@ -339,9 +477,25 @@ def convert_static_regions(model, regions, profiles, config, report=None):
                 users[v].add(idx)
     for v in graph.output:
         users.setdefault(v.name, set()).add(-1)
-    ports = [_ports(model, indices, params, infos, users) for indices in regions]
-    feeds = _source_batches(model, settings, config["calibration_parameters"]["input_parameters"])
-    inputs_by_region = _boundary_batches(reference, feeds, [req[0] for req in ports])
+    native = {}
+    # A selected ONNX boundary always produces a known grid. Do not copy and
+    # histogram a large intermediate that will pass straight through on that grid.
+    inherited = {x: profiles[i].get("activation", {}) for i in profiles
+                 if graph.node[i].op_type in DOMAIN_OPS for x in graph.node[i].output}
+    ports, requests = [], []
+    for group in regions:
+        node = graph.node[group[0]]
+        if extended and node.op_type in DOMAIN_OPS:
+            ports.append((list(node.input), list(node.output), []))
+            same = inherited.get(node.input[0]) == profiles[group[0]].get("activation", {})
+            requests.append(observation_names(node, inherit=same))
+        else:
+            ports.append(_ports(model, group, params, infos, users))
+            requests.append(ports[-1][0])
+    cal = config["calibration_parameters"]
+    feeds = _source_batches(model, settings, cal["input_parameters"],
+                            broadcast_single=v3 and cal.get("broadcast_single", False))
+    inputs_by_region = _boundary_batches(reference, feeds, requests)
     patches, weights, reports = {}, [], []
     prefix = "__xslim_static_"
     used_names = set(users) | set(params) | {v.name for v in graph.input} | {n.name for n in graph.node}
@@ -350,13 +504,22 @@ def convert_static_regions(model, regions, profiles, config, report=None):
     for number, batches in enumerate(inputs_by_region):
         indices = regions[number]
         inputs, outputs, constants = ports[number]
+        node = graph.node[indices[0]]
+        if extended and node.op_type in DOMAIN_OPS:
+            _, choices, cache_info = _quantize_fragment(
+                node, {node.name: profiles[indices[0]]}, batches, settings, config, region_cache)
+            record = {"indices": indices, "inputs": inputs, "outputs": outputs, "domains": [],
+                      "calibration_batches": len(batches), "selections": choices, **cache_info}
+            reports.append(record)
+            native[node.name] = record
+            continue
         fragment = _fragment(model, indices, infos, inputs, outputs, constants)
         # Insulate arbitrary source names from the PPQ_Operation_/PPQ_Variable_ allocator.
         onnx.compose.add_prefix(fragment, "/", inplace=True)
         rules = {graph.node[i].name: profiles.get(i, {}) for i in indices}
-        quantized, choices = quantize_region(
+        quantized, choices, cache_info = _quantize_fragment(
             fragment, {"/" + name: rule for name, rule in rules.items()},
-            [{"/" + name: arr for name, arr in batch.items()} for batch in batches], settings)
+            [{"/" + name: arr for name, arr in batch.items()} for batch in batches], settings, config, region_cache)
         if (["/" + name for name in inputs] != [v.name for v in quantized.graph.input] or
                 ["/" + name for name in outputs] != [v.name for v in quantized.graph.output]):
             raise ValueError(f"Static region {number} changed its boundary")
@@ -368,22 +531,33 @@ def convert_static_regions(model, regions, profiles, config, report=None):
         weights.extend(quantized.graph.initializer)
         reports.append({"indices": indices, "inputs": inputs, "outputs": outputs,
                         "calibration_batches": len(batches), "domains": domains, "selections": choices})
+        if config.get("schema_version") == 3:
+            reports[-1].update(cache_info)
     result = deepcopy(model)
     del result.graph.node[:]
     for idx, node in enumerate(graph.node):
         result.graph.node.extend(patches.get(idx, [node]))
-    _reuse_boundaries(result.graph, reports, prefix)
+    if not extended:
+        _reuse_boundaries(result.graph, reports, prefix)
     keep = {v for n in result.graph.node for v in n.input} | {v.name for v in [*graph.input, *graph.output]}
     del result.graph.initializer[:]
     replaced = {param.name for _, _, initializers in ports for param in initializers}
     result.graph.initializer.extend(p for p in graph.initializer if p.name not in replaced or p.name in keep)
     result.graph.initializer.extend(sorted((w for w in weights if w.name in keep), key=lambda w: w.name))
+    if extended:
+        from .mixed import _Names, _prune
+
+        if native:
+            by_name = all_profiles or {graph.node[i].name: spec for i, spec in profiles.items()}
+            lower_domains(result.graph, native, by_name, _Names(result.graph))
+        _reuse_boundaries(result.graph, reports, prefix, v3=True)
+        _prune(result.graph, {w.name for w in weights})
     if report is not None:
         report["regions"] = reports
     return result
 
 
-def progressive_regions(model, groups, profiles, config, report):
+def progressive_regions(model, groups, profiles, config, report, *, region_cache=None):
     """Calibrate against actual converted predecessors, including float islands and side branches."""
     mapping = {name: group for group, members in enumerate(groups) for name in members}
     # Contracted groups are a DAG. The first source node of a multi-input group
@@ -404,7 +578,8 @@ def progressive_regions(model, groups, profiles, config, report):
         current = [indices[name] for name in names]
         selected = {indices[name]: profiles[name] for name in names}
         local = {}
-        model = convert_static_regions(model, [current], selected, config, report=local)
+        model = convert_static_regions(model, [current], selected, config, report=local, region_cache=region_cache,
+                                       all_profiles=profiles)
         region, = local["regions"]
         region["indices"] = list(names.values())
         report["regions"].append(region)

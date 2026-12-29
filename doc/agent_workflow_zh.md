@@ -1,4 +1,4 @@
-# 2.2.0 开发版工作流
+# 3.0 Agent 工作流
 
 [English](agent_workflow.md) · [插件安装](../plugins/README_zh.md) · [样例](../samples/v2/)
 
@@ -6,7 +6,7 @@ Agent 选择实验和预算。XSlim 解析策略、转换模型、记录证据�
 
 ## 首次使用 Agent 模式
 
-在包含 `plugins/` 的 XSlim 2.2.0 源码根目录安装。将 `PROJECT` 设为已有的模型工程目录。
+在包含 `plugins/` 的 XSlim 3.0 源码根目录安装。将 `PROJECT` 设为已有的模型工程目录。
 `--host` 可选 `codex`、`dsh`、`claude` 或 `all`。宿主发现技能的条件见[安装指南](../plugins/README_zh.md)。
 
 ```bash
@@ -149,3 +149,27 @@ CLI 返回 `schema_version`、`state`、`result` 和 `errors`。退出码 2 表�
 | `pending` | 检查 `result.missing_evidence` 或 `errors`。补齐输入、设备或运行库。若强制要求内核精度证据，当前工作流无法自动提供 |
 | `infeasible` | 查看 `accuracy.passed`、`performance.passed` 和失败输出。保留本轮结果，后续选型须另用独立验证数据 |
 | `BUDGET_EXHAUSTED` 或 `failed` | 检查预算、`errors` 与 `stop_reason`。保留已发生的开销和失败记录，避免重复消耗同一预算 |
+
+<a id="v3"></a>
+## v3 策略工作区
+
+将 [mixed.json](../samples/v3/mixed.json) 和 [goal.json](../samples/v3/goal.json) 复制到浮点模型旁，调整样本清单、标签、输入名、形状、设备和预算。goal 2 声明允许使用的完整 profile 定义。只有 `allow_mixed` 为 true 时才允许同图组合多种 INT8 模式。goal 1 仍用于分别搜索 v2 路线。v2 使用补丁 1，v3 使用补丁 2，外层 JSON 响应版本仍为 1。
+
+```bash
+xslim prepare --goal goal.json --json
+xslim plan --workspace run -c mixed.json --json
+xslim quantize --workspace run --json
+xslim analyze --workspace run --mode profiles --profiles compact,fp32 --max-trials 4 --json
+```
+
+可用 `--groups` 指定计划中的组 ID，以逗号分隔。每次只修改一个未锁定的组，用调优集测量，当前父计划不变。将候选的 `patch` 对象单独保存，执行 `xslim plan --workspace run --patch patch.json --json`，再执行量化。补丁包含当前 `base_plan_digest`、`schema_version: 2` 和带有 `group_id`、`use` 的 `overrides`。规划器重新核对允许的 profile、数据与区域依赖。`recipe apply --policy-version 3` 可转换兼容的单路线配方。混合和仅权重结果不写入旧单路线知识库。
+
+构建环境变化后需新建工作区。静态区域仅在 profile、片段、校准设置和实际有序边界张量相同时复用，渐进校准包含已转换前驱的影响。冻结回放无需再次校准。目标的 `target.optimization_level` 支持 `disabled`、`basic`、`extended` 和默认的 `all`。逐个形状核对提供者事件和 CPU 回退。要求 EP 时，每个形状桶都必须有 EP 实际执行记录。`cpu_fallback: forbid` 禁止 CPU 回退。没有独立跟踪证据时，内核精度仍为未验证。
+
+要求特定设备时，建议固定 `target.architecture`（如 `riscv64`）、`target.ep_sha256` 和 `target.ort_version`。设备架构、插件或运行时不匹配时，预检会在读取验证集评测前拦截。单独填写 `device_ref` 只能标记设备，无法证明设备身份。
+
+在 3.0 中对比激活粒度时，在目标和策略两处声明[动态量化示例](examples_zh.md#dynamic-token)中的 `whole` 与 `rows`，用 `analyze --workspace run --mode profiles --profiles whole,rows` 配合 `--groups` 选择节点。两者属于同一种动态 INT8 模式。仅授权逐张量不会自动授权逐 Token。粒度和选中策略都参与缓存识别。按部署目标排序时需参考实际回退证据。
+
+### 迁移项目
+
+[迁移命令](frontends_zh.md) 分别转换策略和目标。新建工作区重新规划和验收。`profiles` 搜索保留失败试验及其原因，未通过阈值或零参考导致 NMSE 不可比较的候选不参与排名。工作区只保存能在内存中处理的单文件模型。

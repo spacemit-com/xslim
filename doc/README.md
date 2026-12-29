@@ -2,12 +2,16 @@
 
 [中文版](README_zh.md) | English
 
+[Quantization frontends, v3 presets and migration](frontends.md)
+
 XSlim provides post-training quantization for floating-point ONNX models on SpacemiT hardware. Convert a model with a JSON policy through the Python API or CLI, or ask an agent to tune within accuracy, latency and budget constraints.
 
 ## Start here
 
+- [Deployment checks](examples.md#validate) verify ONNX loading, inputs, outputs and SpacemiT EP fallback.
+- [Native PyTorch INT8 / INT4 PTQ and QAT](examples.md#torchao) uses the TorchAO frontend installed by default.
 - [Installation and quick start](../README.md) covers direct conversion, versions and compatibility. Existing 2.1.x configurations still work.
-- Follow the [2.2.0 development workflow](agent_workflow.md) from the first session through data preparation, workspaces, target checks, independent replay and troubleshooting.
+- Follow the [3.0 Agent workflow](agent_workflow.md) from the first session through data preparation, workspaces, target checks, independent replay and troubleshooting.
 
 ## Find a guide by task
 

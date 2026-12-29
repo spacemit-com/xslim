@@ -119,7 +119,7 @@ primary affected module. Choose them independently:
 
 ## Code style and dependency boundaries
 
-- The minimum Python version is 3.9 (`pyproject.toml`); CI uses 3.12.
+- The minimum Python version is 3.11 (`pyproject.toml`). CI tests 3.11 and 3.12.
 - Style is checked with `ruff check .`, configured in
   [pyproject.toml](pyproject.toml): line length 120, rules `E`/`W`/`F`, with
   `ruff==0.15.14` pinned in CI. The repository does not enforce isort; preserve

@@ -2,16 +2,16 @@
 # Copyright (c) 2023 SpacemiT. All rights reserved.
 import argparse
 import sys
-import json
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="xslim", formatter_class=argparse.RawTextHelpFormatter,
-        epilog="V2 subcommands: capabilities, inspect, plan, quantize, analyze, search-local, "
+        epilog="Commands: capabilities, torch capabilities, inspect, migrate, optimize, repack, plan, quantize, validate, analyze, search-local, "
                "recipe, knowledge, prepare, status, resume, evaluate, benchmark, compare, "
                "finalize, export, replay, verify. Use xslim COMMAND --help.",
     )
+    parser.add_argument("--version", action="store_true", help="Show the XSlim version.")
     parser.add_argument("-c", "--config", required=False, default=None, help="Path to the Xquant Config.")
     parser.add_argument("-i", "--input_path", required=False, default=None, help="Path to the Input ONNX Model.")
     parser.add_argument("-o", "--output_path", required=False, default=None, help="Path to the Output ONNX Model.")
@@ -37,6 +37,10 @@ def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.version:
+        from ._version import __version__
+        print(f"xslim {__version__}")
+        return 0
     if args.config is None and (args.input_path is None or args.output_path is None):
         parser.print_help()
         return 1
@@ -66,14 +70,9 @@ def main(argv=None) -> int:
         }
         if args.opset is not None:
             args.config["model_parameters"] = {"opset": args.opset}
-    elif args.opset is not None:
-        with open(args.config, "r", encoding="utf-8") as fp:
-            args.config = json.load(fp)
-        args.config.setdefault("model_parameters", {})["opset"] = args.opset
+    from .onnx import quantize
 
-    from . import quantize_onnx_model
-
-    quantize_onnx_model(args.config, args.input_path, args.output_path)
+    quantize(args.input_path, args.config, args.output_path, opset=args.opset)
     return 0
 
 

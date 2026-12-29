@@ -6,13 +6,13 @@
   "plugins": [
     {
       "name": "xslim",
-      "version": "2.2.0",
-      "description": "Inspect and tune ONNX models for SpacemiT with XSlim 2.2.",
+      "version": "3.0.0",
+      "description": "Inspect and tune ONNX models for SpacemiT with XSlim 3.0.",
       "source": "./xslim"
     }
   ],
   "metadata": {
-    "version": "2.2.0",
+    "version": "3.0.0",
     "description": "XSlim local ONNX quantization and tuning tools."
   }
 }

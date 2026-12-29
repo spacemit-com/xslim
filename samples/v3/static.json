@@ -1,0 +1,14 @@
+{
+  "schema_version": 3,
+  "model_parameters": {"onnx_model": "model.onnx"},
+  "precision_policy": {"preset": "static_int8"},
+  "calibration_parameters": {
+    "calibration_type": "minmax",
+    "calibration_device": "cpu",
+    "calibration_step": 128,
+    "input_parameters": [
+      {"file_type": "npy", "data_list_path": "data/calibration.txt"}
+    ]
+  },
+  "quantization_parameters": {"finetune_level": 0, "analysis_enable": true}
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 3,
+  "precision_policy": {
+    "profiles": {
+      "proj": {
+        "mode": "dynamic_int8",
+        "activation": {
+          "granularity": "per_token"
+        }
+      },
+      "compact": {
+        "mode": "weight_only_int8"
+      }
+    },
+    "default": "proj",
+    "fallback": [
+      "compact",
+      "fp32"
+    ]
+  }
+}

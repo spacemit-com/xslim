@@ -481,3 +481,27 @@ The following configuration combines multiple methods for a CNN model with high 
 ## V2 experiments
 
 Prefer labeled task metrics. When comparing real, unlabeled inputs with FP32, disclose that task accuracy remains unverified. Distinguish upstream changes from local errors, then isolate weight, activation and output effects for sensitive groups. Use [Tensor, Operator and Block comparisons](calibration_v2.md) to screen candidates. Measure recovery against a common parent and reserve validation data for final acceptance. See [evaluation](evaluator_v2.md) and [local knowledge](knowledge.md).
+
+## Native Torch QAT comparisons
+
+Compare `frozen` and `lsq` with identical calibration inputs, initial weights, training order, optimizer and independent validation data. Both train network weights. INT8 LSQ scales the step-size gradient by `1/sqrt(N*127)`, with N equal to the activation tensor size or the number of weights in one output channel. Floating-point scales are projected to positive values before use if needed. Both zero points stay fixed. Inspect `calculate_qparams()` and exported scales as the observer retains only calibration statistics. Activation gradients can be small during short runs. Report weight and activation changes separately along with held-out accuracy.
+
+### W4 deployment checks
+
+Verify code ranges and exported types on each selected edge. Test A4 saturation with inputs beyond calibration. Compare fake quantization, converted PT2E and ORT. Near chance accuracy, inspect the stem, depthwise convolutions, activation clipping, zero gradients and tied logits. Short runs of 16 steps do not measure convergence. Report floating point exclusions as separate mixed-precision trials.
+
+## Comparing v3 policies
+
+Use identical float source bytes, opset, task inputs, preprocessing, shapes, batch boundaries and ORT options. For per-tensor dynamic MatMul and Gemm, activation statistics span the whole input tensor on every call. Per-token mode reduces each logical row independently. Rebatching tokens or images can change the result. Weight-only DQ leaves activation computation floating. Check per-mode counts and actual optimized operators before attributing a difference to quantization. Starting with 3.0, v3 can quantize the Gemm classifier directly. Compare the same source graph and check that both methods cover the same projections.
+
+Compare reference calibration against progressive calibration when a static region consumes a quantized prefix. Keep validation samples out of calibration and profile search. Only profile the unchanged deployment artifact. Exposing intermediate accumulator values can disable fusion. A finite output, CPU fallback or an EP partition does not establish kernel precision. Measure P50 and P95 in repeated interleaved trials with fixed threads and warmups.
+
+### Checking INT8 products on x86
+
+On some x86 CPUs without VNNI, a U8 × S8 kernel can saturate intermediate pairs even when the final INT32 result fits. Compare the same input against an independent reference. In ORT 1.31.1, try setting `session.x64quantprecision` to `1` on a separate CPU session and verify loading and outputs again. This rewrite can conflict with shared weight initializers. XSlim leaves the runtime default unchanged. Record the session settings with the result.
+
+### Interpret layer diagnostics
+
+The standalone [ONNX frontend](frontends.md) can use up to 16 calibration batches for an automatic report on a v3 static conversion. For a separate diagnostic run, use `xslim analyze -i model.onnx -q q.onnx --report q.report.json --sample tuning.npy -o layers.md --json`. Inspect the omitted tensors, sample counts and zero-reference cases before comparing MSE, cosine similarity, SNR or range histograms. Recheck any proposed changes on the original task with independent inputs. Record optimization level, providers and CPU fallback for each candidate.
+
+Per-tensor DynamicQuantizeLinear assumes the signed activation span fits FP32. If finite inputs near both limits produce nonfinite results, try `activation.safe_range=true` with `granularity=per_tensor`. Compare both accuracy and latency because the extra scaling can change fusion. On x86-64, `xslim validate --x64-quant-precision` explicitly requests ORT's precision setting. Keep a control run without the flag. Verify shared weights and deployment session support before adopting it.

@@ -3,7 +3,6 @@
 import copy
 import json
 import os
-import time
 from collections import OrderedDict, deque
 from typing import Dict, List, Optional, Sequence, Union
 
@@ -17,7 +16,7 @@ from xslim.logger import logger
 from . import CalibrationCollect, XSlimDataset
 from .analyse import statistical_analyse
 from .defs import XQUANT_CONFIG
-from .onnx_graph_helper import (format_onnx_model, is_large_model,
+from .onnx_graph_helper import (format_onnx_model,
                                 merge_onnx_model, truncate_onnx_model)
 from .optimizer import GraphLegalized
 from .ppq_decorator import (DISPATCHER_TABLE, BaseGraph, GraphDispatcher,
@@ -109,54 +108,15 @@ def parse_xslim_config(file_or_dict: Union[str, dict]) -> XSlimSetting:
     return XSlimSettingFactory.from_json(config_dict)
 
 
-def quantize_onnx_model(
-    path_or_config: Union[str, dict],
-    input_onnx_model_or_path: Optional[Union[str, onnx.ModelProto]] = None,
-    output_path: Optional[str] = None,
-) -> onnx.ModelProto:
-    """
-    xslim model quantize api
+def quantize_onnx_model(path_or_config, input_onnx_model_or_path=None, output_path=None):
+    from .onnx import quantize
+    return quantize(input_onnx_model_or_path, path_or_config, output_path)
 
-    Args:
-        path_or_config (Union[str, dict]): xslim config json file or config dict
-        input_onnx_model_or_path (Optional[Union[str, onnx.ModelProto]], optional): input onnx model proto or path. Defaults to None.
-        output_path (Optional[str], optional): output model path or output model dir. Defaults to None.
 
-    Raises:
-        RuntimeError: maybe set input_onnx_model_or_path error
-
-    Returns:
-        onnx.ModelProto: output model onnx proto
-    """
-    time_start = time.time()
-    config_setting = parse_xslim_config(path_or_config)
-
-    model_path = config_setting.model_parameters.onnx_model
-
-    if input_onnx_model_or_path is not None:
-        logger.info("using api input onnx model {}.".format(input_onnx_model_or_path))
-        if isinstance(input_onnx_model_or_path, onnx.ModelProto):
-            model_path = input_onnx_model_or_path
-        elif os.path.exists(input_onnx_model_or_path):
-            model_path = input_onnx_model_or_path
-            config_setting.model_parameters.output_prefix = os.path.splitext(
-                os.path.basename(input_onnx_model_or_path)
-            )[0]
-        else:
-            raise RuntimeError("input_onnx_model_or_path set error.")
-
-    if isinstance(output_path, str):
-        logger.info("using api output path {}.".format(output_path))
-        if os.path.isdir(output_path):
-            config_setting.model_parameters.working_dir = output_path
-        elif output_path[-5:] == ".onnx":
-            config_setting.model_parameters.working_dir = os.path.dirname(output_path)
-            config_setting.model_parameters.output_prefix = os.path.splitext(os.path.basename(output_path))[0]
-        else:
-            config_setting.model_parameters.working_dir = output_path
-
-    config_setting.model_parameters.working_dir = os.path.realpath(config_setting.model_parameters.working_dir)
-
+def run_backend(backend, settings, source):
+    """Execute a whole-model adapter. Output publication is owned by the ONNX frontend."""
+    config_setting = parse_xslim_config(settings)
+    model_path = copy.deepcopy(source) if isinstance(source, onnx.ModelProto) else os.fspath(source)
     output_prefix = config_setting.model_parameters.output_prefix
     working_dir = config_setting.model_parameters.working_dir
     target_onnx_opset = config_setting.model_parameters.opset
@@ -167,20 +127,14 @@ def quantize_onnx_model(
         logger.info("{} not existed and make new one.".format(working_dir))
         os.makedirs(working_dir)
 
-    if isinstance(model_path, onnx.ModelProto):
-        ori_onnx_model = model_path
-    elif isinstance(model_path, str):
-        ori_onnx_model = onnx.load(model_path)
-    else:
-        raise TypeError("type of file_or_model error, {} .vs str or modelproto".format(type(file_or_model)))
-
-    if config_setting.quantization_parameters.precision_level.value >= 100:
+    ori_onnx_model = model_path if isinstance(model_path, onnx.ModelProto) else onnx.load(model_path)
+    if backend == "optimizer":
         quant_onnx_model = format_onnx_model(
             ori_onnx_model,
             not config_setting.model_parameters.skip_onnxsim,
             target_onnx_opset,
         )
-    elif config_setting.quantization_parameters.precision_level.value >= 4:
+    elif backend == "float16":
         if len(config_setting.quantization_parameters.ignore_op_types) > 0:
             logger.info(f"Ignoring op types: {config_setting.quantization_parameters.ignore_op_types}")
         if len(config_setting.quantization_parameters.ignore_op_names) > 0:
@@ -192,7 +146,7 @@ def quantize_onnx_model(
             not config_setting.model_parameters.skip_onnxsim,
             target_onnx_opset,
         )
-    elif config_setting.quantization_parameters.precision_level.value == 3:
+    elif backend == "ort":
         if len(config_setting.quantization_parameters.ignore_op_types) > 0:
             logger.info(f"Ignoring op types: {config_setting.quantization_parameters.ignore_op_types}")
         if len(config_setting.quantization_parameters.ignore_op_names) > 0:
@@ -277,24 +231,7 @@ def quantize_onnx_model(
             if not any(f.domain == function_proto.domain and f.name == function_proto.name for f in quant_onnx_model.functions):
                 quant_onnx_model.functions.append(function_proto)
 
-    quant_onnx_model.metadata_props.extend(ori_onnx_model.metadata_props)
+    keys = {item.key for item in quant_onnx_model.metadata_props}
+    quant_onnx_model.metadata_props.extend(item for item in ori_onnx_model.metadata_props if item.key not in keys)
     quant_onnx_model.ir_version = max(9, ori_onnx_model.ir_version)
-    _out_path = os.path.join(working_dir, "{}.onnx".format(output_prefix))
-    if is_large_model(quant_onnx_model):
-        # Serialized model would exceed the 2GB protobuf limit; store weights
-        # as external data alongside the .onnx graph file.
-        logger.info("large output model, saving weights as external data.")
-        onnx.save(
-            quant_onnx_model,
-            _out_path,
-            save_as_external_data=True,
-            all_tensors_to_one_file=True,
-            location="{}.onnx.data".format(output_prefix),
-            size_threshold=1024,
-            convert_attribute=True,
-        )
-    else:
-        onnx.save(quant_onnx_model, _out_path)
-
-    logger.info("quantization eplased time {:.2f} s".format(time.time() - time_start))
     return quant_onnx_model
