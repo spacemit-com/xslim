@@ -17,11 +17,14 @@ from .precision_v3 import FLOAT_MODES
 
 
 def autotune(*, goal=None, workspace=None, config=None, profiles=None, groups=None, max_trials=12,
-             max_model_bytes=None, ep_lib=None, finalize=False, output=None, search_domains=None):
+             max_model_bytes=None, ep_lib=None, finalize=False, output=None, search_domains=None,
+             latency_tolerance=None, initial_samples=None):
     """Search a new goal file or an existing workspace.
 
     Set search_domains=True for every domain rewrite or pass a list of names
-    to vary only those axes. Only explicit finalization scores the holdout.
+    to vary only those axes. latency_tolerance is a relative P50 margin.
+    initial_samples enables adaptive top-1 evaluation on a tuning-list prefix.
+    Only explicit finalization scores the holdout.
     """
     from .evaluator import _integer, performance_contract
 
@@ -33,6 +36,14 @@ def autotune(*, goal=None, workspace=None, config=None, profiles=None, groups=No
         search_domains = enabled_domains(search_domains)
         if search_domains and groups is not None:
             raise ValueError("Domain search is global. Omit --groups or use a fixed domain policy.")
+    if initial_samples is not None:
+        _integer(initial_samples, "initial_samples")
+        if latency_tolerance is None:
+            latency_tolerance = 0.01
+    if latency_tolerance is not None:
+        if type(latency_tolerance) not in (float, int) or not 0 <= latency_tolerance <= 1:
+            raise ValueError("latency_tolerance must be a fraction between 0 and 1")
+        latency_tolerance = float(latency_tolerance)
     _integer(max_trials, "max_trials")
     if max_model_bytes is not None:
         _integer(max_model_bytes, "max_model_bytes")
@@ -54,6 +65,8 @@ def autotune(*, goal=None, workspace=None, config=None, profiles=None, groups=No
         if request.get("schema_version") != 2:
             raise ValueError("AutoQuant requires goal v2")
         performance_contract(request)
+        if initial_samples is not None and request.get("accuracy", {}).get("evaluator_id") != "classification.top1":
+            raise ValueError("initial_samples requires classification.top1")
         root = (Path(goal).resolve().parent / request["workspace"]).resolve()
     else:
         root = Path(workspace).resolve(strict=True)
@@ -65,7 +78,8 @@ def autotune(*, goal=None, workspace=None, config=None, profiles=None, groups=No
         workspace = ws.prepare(goal)["workspace"]
     args = SimpleNamespace(workspace=Path(workspace), config=config, profiles=profiles, groups=groups,
                            max_trials=max_trials, max_model_bytes=max_model_bytes, ep_lib=ep_lib,
-                           finalize=finalize, output=output, search_domains=search_domains)
+                           finalize=finalize, output=output, search_domains=search_domains,
+                           latency_tolerance=latency_tolerance, initial_samples=initial_samples)
     return ws.run_workspace("autotune", args)
 
 
@@ -210,10 +224,16 @@ def _trial(root, state, goal, plan, args, row, history):
         ws._spend(root, state, goal, "board_trials", reserve=1)
     else:
         ws._spend(root, state, goal, "local_trials")
-    accuracy = evaluate_pair(goal["model"], model, goal, split="tuning", ep_lib=args.ep_lib)
+    subset = {"tuning_slice": (0, args.initial_samples)} if args.initial_samples is not None else {}
+    accuracy = evaluate_pair(goal["model"], model, goal, split="tuning", ep_lib=args.ep_lib, **subset)
     accuracy["environment"] = ws._environment(goal, accuracy)
     record = state["candidates"][key]
     record.pop("performance", None)
+    if subset:
+        if accuracy["dataset_fingerprint"] != args.prefix_digest:
+            raise ValueError("EVIDENCE_MISMATCH: initial tuning inputs changed")
+        row["paired"] = {k: accuracy.pop(k) for k in ("reference_correct", "candidate_correct")}
+        row["paired"].update(environment=accuracy["environment"], dataset=accuracy["dataset_fingerprint"])
     record["evaluation"] = accuracy
     row.update(metric=accuracy["metric_name"], baseline=accuracy["baseline"], score=accuracy["candidate"],
                samples=accuracy["sample_count"], accuracy_passed=accuracy["passed"])
@@ -228,7 +248,7 @@ def _trial(root, state, goal, plan, args, row, history):
     if _expired(state, goal):
         row.update(reason="wall_time_s")
         return
-    perf = measure(model, goal, ep_lib=args.ep_lib)
+    perf = measure(model, goal, ep_lib=args.ep_lib, **subset)
     if (ws._environment(goal, perf) != accuracy["environment"]
             or (args.ep_lib and not (perf["device_verified"] and accuracy["device_verified"]))):
         raise ValueError("EVIDENCE_MISMATCH: runtime changed during trial")
@@ -251,6 +271,8 @@ def _explore(root, state, goal, args, seed, stream, protocol, initial):
     for row in history:
         if edits != row["overrides"] or (args.search_domains and list(domains) != row.get("domains")):
             raise ValueError("STALE_PLAN: saved trial no longer matches search sequence")
+        if "paired" in row and row["paired"]["dataset"] != args.prefix_digest:
+            raise ValueError("EVIDENCE_MISMATCH: saved screening cases changed")
         if row.get("cache_hit") is not None:
             plan = _child(root, state, goal, seed, edits, domains if domains != initial else None)
             if plan["digest"] != row["candidate"] or row["candidate"] not in state["candidates"]:
@@ -307,6 +329,12 @@ def search(root, state, goal, args):
     if report.is_symlink() or (report.exists() and (
             not report.is_file() or state.get("autotune_report") != sha256_file(report))):
         raise ValueError("EVIDENCE_MISMATCH: workspace/autotune.json already exists or was modified")
+    if args.initial_samples is not None:
+        from .adaptive import check_pool
+        from .evaluator import dataset_fingerprint
+
+        args.pool_size = check_pool(root, goal, args.initial_samples)
+        args.prefix_digest = dataset_fingerprint(goal, tuning_slice=(0, args.initial_samples))
     device = None
     if args.ep_lib:
         missing = ws._preflight(goal, args.ep_lib)
@@ -319,20 +347,28 @@ def search(root, state, goal, args):
     stream = proposals(seed, tokens, args.groups, allow_mixed=goal["allow_mixed"], profiles=profiles)
     if args.search_domains:
         protocol = digest([protocol, "domain-search-v1", args.search_domains])
+    if args.initial_samples is not None:
+        protocol = digest([protocol, "top1-prefix-v1", args.initial_samples])
     stream = domain_proposals(stream, seed, profiles, initial, args.search_domains or ())
     stop = _explore(root, state, goal, args, seed, stream, protocol, initial)
     history = state["searches"][protocol]
     ranked = _rank(history)
+    if args.latency_tolerance is not None:
+        from .adaptive import select_finalist
+
+        ranked["selection"] = select_finalist(root, state, goal, args, protocol, history)
+        ranked["selected"] = ranked["selection"]["selected"]
     key = ranked["selected"]
     status = "searched" if key else "infeasible"
     if not key and all("error" in row for row in history if "duplicate_of" not in row):
         status = "failed" if history else "pending"
     if not key and stop == "wall_time_s":
         status = "pending"
+    public_trials = [{k: v for k, v in row.items() if k != "paired"} for row in history]
     result = dict(ranked, state=status, scope="spacemit.ort_default" if device else "cpu", device=device,
                   workspace=str(root), seed=seed["digest"], protocol=protocol, profiles=tokens,
                   groups=args.groups, max_model_bytes=args.max_model_bytes, max_trials=args.max_trials,
-                  stop_reason=stop, trials=history, used=state["used"].copy(), runtime_precision="unverified")
+                  stop_reason=stop, trials=public_trials, used=state["used"].copy(), runtime_precision="unverified")
     if args.search_domains:
         result.update(search_domains=list(args.search_domains), selected_domains=next(
             (t["domains"] for t in history if t.get("candidate") == key and t["feasible"]), None))

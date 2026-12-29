@@ -594,3 +594,20 @@ result = xs.autotune(goal="goal.json", config="static.json", profiles=["static"]
                      ep_lib="./libonnxruntime_ep_spacemit.so")
 print(result["state"], result.get("selected_domains"), result.get("model"))
 ```
+
+### Compare models within 1% of the fastest P50
+
+Use the domain search files above and a tuning list with at least 64 separate images. For a pool of 1,000, two closely matched finalists can advance through 64, 128, 256, 512 and 1,000 images. Allow eight additional evaluation trials in that case. Choose either interface for a new workspace.
+
+```bash
+xslim autotune --goal goal.json -c static.json --profiles static --search-domains --latency-tolerance 0.01 --initial-samples 64 --max-trials 8 --ep-lib ./libonnxruntime_ep_spacemit.so --json
+```
+
+```python
+from xslim import onnx as xs
+
+result = xs.autotune(goal="goal.json", config="static.json", profiles=["static"],
+                     search_domains=True, max_trials=8, latency_tolerance=0.01,
+                     initial_samples=64, ep_lib="./libonnxruntime_ep_spacemit.so")
+print(result.get("best_latency"), result.get("selected"), result.get("selection"))
+```

@@ -20,6 +20,8 @@ When capabilities include `autotune`, use `xslim autotune --goal goal.json -c po
 
 When `result.v3.search_domains` is available, use `--search-domains` on a static seed to explore ReLU, ReLU6 and residual propagation independently. Restrict the list when appropriate, keep locked nodes intact and omit `--groups`. Inspect `domains`, `domain_counts`, `duplicate_of` and `selected_domains`. Use the resolved winning policy for deployment checks and avoid ranking the same artifact twice.
 
+If `capabilities.autotune` supports it, set a relative P50 margin in advance. For classification, use `--initial-samples` with a representative prefix covering every shape, a separate tuning reserve and budget for complete paired rounds. Inspect `selection.rounds` and `selection.stop_reason`. Use `selected` for the winner and `best_latency` for the initial speed control. Do not revise margins or sample order after observing validation.
+
 ## Compare legal starting points
 
 - Start new ONNX projects with policy 3 and goal 2. Use `xslim migrate -c old.json -o policy.json` for a compatible translation. Use `--mode upgrade` only when broader operator coverage is intended and remeasure the result. Migrate goal 1 with `xslim migrate --goal old-goal.json --policy policy-v2.json -o goal.json` into a fresh workspace. Whole-model backends and disk-backed models use standalone conversion.

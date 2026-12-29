@@ -31,6 +31,7 @@ def capabilities():
         "commands": ["capabilities", "torch capabilities", "inspect", "plan", "quantize", "autotune", "validate", "optimize", "migrate", "repack",
                      "analyze", "search-local", "recipe", "knowledge"],
         "config_versions": [1, 2, 3],
+        "autotune": {"latency_tolerance": True, "adaptive_tuning": ["classification.top1"]},
         "workspace_versions": [{"goal": 1, "policy": 2, "patch": 1}, {"goal": 2, "policy": 3, "patch": 2}],
         "v3": {"search_domains": list(DOMAIN_KINDS), "profile_modes": list(QUANT_MODES), "weight_only": sorted(WEIGHT_OPS),
                "dynamic": ["MatMul", "Gemm"], "dynamic_activation": ["per_tensor", "per_token"],
@@ -77,6 +78,10 @@ def execute(argv):
                             help="Search all or a comma-separated subset of relu, relu6, residual")
         parser.add_argument("--max-trials", type=int, default=12, help="Total proposals including seed and cached trials")
         parser.add_argument("--max-model-bytes", type=int)
+        parser.add_argument("--latency-tolerance", type=float,
+                            help="Relative P50 margin from the fastest eligible model (0.01 means 1%%)")
+        parser.add_argument("--initial-samples", type=int,
+                            help="Initial top-1 tuning prefix. Double for close finalists (default margin 1%%).")
         parser.add_argument("--ep-lib", help="Measure on SpacemiT EP. Omit for CPU diagnostics")
         parser.add_argument("--finalize", action="store_true", help="Seal and verify one winner using --ep-lib")
         parser.add_argument("-o", "--output", help="New delivery directory after successful --finalize")

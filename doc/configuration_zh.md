@@ -410,3 +410,12 @@ Gemm 先执行 `transA` 再统计激活，`transB` 离线并入权重布局，�
 `quantization_parameters.propagate_domains` 默认 `false`，取 `true` 时启用全部三种改写，也可以用非空数组独立指定 `relu`、`relu6`、`residual`，例如 `["relu6","residual"]`。重复项、未知名称和空数组会被拒绝。仅扩展 V3 静态 INT8 策略可以启用。v2 和 `operator_set=v2` 配置不接受此字段。开关组合参与计划和冻结产物的身份校验。图改写之前的区域校准结果可复用，渐进校准仍按实际输入判断是否需要重算。详见[静态区域](static_region_zh.md)。
 
 在 AutoQuant 中，`--search-domains` 搜索全部三种决策，也可用逗号分隔要搜索的名称，其他选项沿用初始设置。Python 对应参数为 `search_domains=True` 或名称序列。省略参数时维持原有固定行为。该搜索作用于整张图，不能与 `--groups` 同用。已有锁和 profile 边界仍然生效。详见[搜索顺序](agent_workflow_zh.md#domain-search)。
+
+### AutoQuant 可选复选参数
+
+| CLI | `xslim.onnx.autotune` | 含义 |
+|---|---|---|
+| `--latency-tolerance 0.01` | `latency_tolerance=0.01` | P50 相对容差，范围 [0, 1]。0.01 表示 1%，显式指定 0 仅允许延迟完全相同。 |
+| `--initial-samples 64` | `initial_samples=64` | 正整数，不超过调优文件数。开启分类 Top-1 自适应扩样，省略容差时默认 1%。 |
+
+两项均省略时保持原行为，使用完整调优集并选最低 P50。只设容差时仍用全量调优集，支持原有全部指标。扩样要求每份 NPY 或命名 NPZ 仅含一条分类样本，调优文件总数就是扩样上限。体积和 P95 等约束仍须满足。详见[复选机制](agent_workflow_zh.md#adaptive)。

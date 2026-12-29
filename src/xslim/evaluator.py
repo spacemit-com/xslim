@@ -34,7 +34,15 @@ def _sha256(path):
     return digest.hexdigest()
 
 
-def _paths(goal, split):
+def _paths(goal, split, *, tuning_slice=None):
+    if tuning_slice is not None:
+        contract = goal.get("accuracy", {})
+        if (split != "tuning" or contract.get("kind") != "task" or
+                contract.get("evaluator_id") != "classification.top1"):
+            raise ValueError("tuning_slice requires classification.top1 on the tuning split")
+        if (not isinstance(tuning_slice, tuple) or len(tuning_slice) != 2 or
+                not all(type(i) is int for i in tuning_slice) or not 0 <= tuning_slice[0] < tuning_slice[1]):
+            raise ValueError("Expected a nonempty tuning_slice (start, end)")
     inputs = goal["inputs"]
     if split not in ("calibration", "tuning", "validation") or not inputs.get(split):
         raise ValueError(f"MISSING_INPUTS: missing {split} sample list")
@@ -46,6 +54,11 @@ def _paths(goal, split):
     ids = [p.name if by_name else p.resolve() for p in paths]
     if split != "calibration" and len(set(ids)) != len(paths):
         raise ValueError(f"Ambiguous duplicate sample names in {split}")
+    if tuning_slice is not None:
+        start, end = tuning_slice
+        if end > len(paths):
+            raise ValueError("tuning_slice exceeds the available tuning inputs")
+        return paths[start:end]
     return paths
 
 
@@ -88,14 +101,14 @@ def _labels(inputs):
     return labels
 
 
-def _dataset(goal, split):
+def _dataset(goal, split, *, tuning_slice=None):
     """Bind the exact split labels used for evaluation to its fingerprint."""
     inputs = goal["inputs"]
     contract = goal.get("accuracy", {})
     task = contract.get("kind") == "task" and split != "calibration"
+    paths = _paths(goal, split, tuning_slice=tuning_slice)
     labels = _labels(inputs) if task else {}
     records = []
-    paths = _paths(goal, split)
     for path in paths:
         if task and path.name not in labels:
             raise ValueError(f"MISSING_INPUTS: missing labels for {path.name}")
@@ -129,9 +142,9 @@ def check_detection_splits(goal, additional=()):
                 raise ValueError(f"COCO image ID in both {split} and validation")
 
 
-def dataset_fingerprint(goal, split="tuning"):
+def dataset_fingerprint(goal, split="tuning", *, tuning_slice=None):
     """Fingerprint this split only. Do not feed validation labels into tuning decisions."""
-    return _dataset(goal, split)[-1]
+    return _dataset(goal, split, tuning_slice=tuning_slice)[-1]
 
 
 def load_sample(path, names, fmt):
@@ -284,7 +297,7 @@ def _profile_shapes(path, target, device, names, buckets, fmt=None):
     return evidence
 
 
-def _runner(path, goal, ep_lib, inputs):
+def _runner(path, goal, ep_lib, inputs, *, incremental=False):
     target = goal.get("target", {})
     runner, device, evidence = _open_runner(path, target, ep_lib)
     names = [v.name for v in runner.get_inputs()]
@@ -295,7 +308,9 @@ def _runner(path, goal, ep_lib, inputs):
         buckets.setdefault(shape, []).append(sample)
     if target.get("shapes"):
         declared = {tuple((k, tuple(s)) for k, s in sorted(group.items())) for group in target["shapes"]}
-        if declared != buckets.keys():
+        # The initial prefix covers every declared shape. Later increments
+        # may contain fewer shapes, but must never add an unapproved one.
+        if not buckets.keys() <= declared or (not incremental and declared != buckets.keys()):
             raise ValueError("Input shape coverage differs from target.shapes")
     evidence.update(_profile_shapes(path, target, device, names, buckets, goal["inputs"].get("format")))
     return runner, names, buckets, evidence
@@ -330,8 +345,8 @@ def _check_numeric(ref, data, spec, report):
     return cosine >= minimum and nmse <= maximum
 
 
-def evaluate_pair(source_path, candidate_path, goal, split="tuning", *, ep_lib=None):
-    """Evaluate every matched case. 'passed' refers to this accuracy contract, not device acceptance."""
+def evaluate_pair(source_path, candidate_path, goal, split="tuning", *, ep_lib=None, tuning_slice=None):
+    """Evaluate accuracy only. Optional top-1 tuning slices use half-open file indices."""
     if split not in ("tuning", "validation"):
         raise ValueError("Expected tuning or validation split")
     contract = goal["accuracy"]
@@ -354,11 +369,14 @@ def evaluate_pair(source_path, candidate_path, goal, split="tuning", *, ep_lib=N
         if len(specs) != len(contract["outputs"]):
             raise ValueError("Duplicate output specifications")
 
-    paths, labels, detection, fingerprint = _dataset(goal, split)
+    paths, labels, detection, fingerprint = _dataset(goal, split, tuning_slice=tuning_slice)
     if detection:
         detection.start()
     reference = _session(source_path, goal.get("target", {}))
-    current, names, _, report = _runner(candidate_path, goal, ep_lib, paths)
+    incremental = tuning_slice is not None and tuning_slice[0] > 0
+    current, names, _, report = _runner(candidate_path, goal, ep_lib, paths, incremental=incremental)
+    if tuning_slice is not None:
+        report.update(reference_correct=[], candidate_correct=[])
     outputs = [v.name for v in reference.get_outputs()]
     if ([v.name for v in reference.get_inputs()] != names or [v.name for v in current.get_outputs()] != outputs):
         raise ValueError("Mismatched public input/output names or order")
@@ -391,8 +409,15 @@ def evaluate_pair(source_path, candidate_path, goal, split="tuning", *, ep_lib=N
                     raise ValueError("Expected scores shaped [batch, classes] and one integer label per row")
                 if np.any(y < 0) or np.any(y >= ref.shape[1]):
                     raise ValueError("Label outside class range")
-                ref_correct += int(np.sum(ref.argmax(axis=1) == y))
-                cand_correct += int(np.sum(values.argmax(axis=1) == y))
+                left = int(np.sum(ref.argmax(axis=1) == y))
+                right = int(np.sum(values.argmax(axis=1) == y))
+                if tuning_slice is not None:
+                    if len(y) != 1:
+                        raise ValueError("tuning_slice requires one classification sample per file")
+                    report["reference_correct"].append(left)
+                    report["candidate_correct"].append(right)
+                ref_correct += left
+                cand_correct += right
                 report["sample_count"] += len(y)
             elif ref.dtype.kind == "f":
                 if name not in specs:
@@ -449,11 +474,12 @@ def performance_contract(goal):
     return warmup, iterations, repeats, limits
 
 
-def measure(candidate_path, goal, *, ep_lib=None):
+def measure(candidate_path, goal, *, ep_lib=None, tuning_slice=None):
     """Warm up each shape and report the median of repeated uninstrumented ORT measurements."""
     warmup, iterations, repeats, limits = performance_contract(goal)
-    paths = _paths(goal, "tuning")
-    runner, names, buckets, report = _runner(candidate_path, goal, ep_lib, paths)
+    paths = _paths(goal, "tuning", tuning_slice=tuning_slice)
+    incremental = tuning_slice is not None and tuning_slice[0] > 0
+    runner, names, buckets, report = _runner(candidate_path, goal, ep_lib, paths, incremental=incremental)
     results = []
     for shape, files in buckets.items():
         cases = [load_sample(p, names, goal["inputs"].get("format")) for p in files[:max(warmup, iterations)]]

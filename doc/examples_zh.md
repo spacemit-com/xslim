@@ -594,3 +594,20 @@ result = xs.autotune(goal="goal.json", config="static.json", profiles=["static"]
                      ep_lib="./libonnxruntime_ep_spacemit.so")
 print(result["state"], result.get("selected_domains"), result.get("model"))
 ```
+
+### 在最快方案的 1% 延迟范围内复选
+
+沿用上面的域搜索文件，并准备至少 64 张独立图片组成的调优列表。池中有 1,000 张时，两个接近的方案可依次评测 64、128、256、512、1,000 张。此时需额外预留 8 次试验。以下两种入口任选一种来新建工作区。
+
+```bash
+xslim autotune --goal goal.json -c static.json --profiles static --search-domains --latency-tolerance 0.01 --initial-samples 64 --max-trials 8 --ep-lib ./libonnxruntime_ep_spacemit.so --json
+```
+
+```python
+from xslim import onnx as xs
+
+result = xs.autotune(goal="goal.json", config="static.json", profiles=["static"],
+                     search_domains=True, max_trials=8, latency_tolerance=0.01,
+                     initial_samples=64, ep_lib="./libonnxruntime_ep_spacemit.so")
+print(result.get("best_latency"), result.get("selected"), result.get("selection"))
+```

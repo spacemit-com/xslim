@@ -126,6 +126,8 @@ xslim replay --manifest delivery/manifest.json -i model.onnx -o rebuilt.onnx --j
 
 静态模型支持 `xslim autotune --search-domains`，可独立比较 ReLU、ReLU6 和残差量化域传播。[运行示例](doc/examples_zh.md)。
 
+在延迟接近时，可启用[性能等价区间与分类自适应扩样](doc/agent_workflow_zh.md#adaptive)。
+
 ### Python API
 
 从[两套公开入口与迁移指南](doc/frontends_zh.md)选择流程。已有浮点 ONNX 用 `xslim.onnx`。原生 PyTorch 用 `xslim.torch` 的 `XSlimQuantizer`、`prepare`、`convert` 和 `export_onnx`。

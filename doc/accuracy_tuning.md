@@ -517,3 +517,7 @@ Compare `propagate_domains` on tuning inputs with identical calibration samples,
 ### Automatic domain comparisons
 
 Use the same calibration and tuning samples across domain combinations. A measured latency winner may have lower task accuracy than another feasible configuration. Inspect `best_accuracy`, `pareto` and the per-trial counts before freezing. Check close latency differences by alternating the two artifacts on identical inputs. Never use holdout scores to revise the ranking.
+
+### When to add tuning samples
+
+AutoQuant checks paired correctness for each finalist against the current best. With `d` samples on which only one of the pair is correct, a lead of at most `1.96 × sqrt(d)` correct predictions triggers another round if possible. A tie with zero disagreements also triggers expansion. This is a cost-control heuristic, not a confidence guarantee, especially with repeated looks or multiple candidates. A winner at the pool limit may still be statistically indistinguishable. Keep the holdout independent. Report the actual number of tuning samples and the resolution of the metric.

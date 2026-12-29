@@ -410,3 +410,12 @@ An automatically generated static seed uses `inputs.calibration`, CPU minmax, ba
 `quantization_parameters.propagate_domains` defaults to `false`. Set `true` for all three rewrites or specify a nonempty array of unique names from `relu`, `relu6` and `residual`, for example `["relu6","residual"]`. Unknown or duplicate names and empty arrays are rejected. Enable it only for extended v3 static INT8 policies. V2 and `operator_set=v2` reject this field. The selection identifies the plan and frozen build. Raw regional calibration may be shared before rewriting. Progressive calibration still checks actual input tensors for reuse. See [static regions](static_region.md).
 
 For AutoQuant, `--search-domains` varies all three decisions. Supply a comma-separated subset to vary only those choices, keeping other seed settings fixed. The equivalent Python keyword is `search_domains=True` or a sequence of names. Omit the option for the existing fixed behavior. Domain search operates on the entire graph and cannot be combined with `--groups`. Locked groups and profile boundaries remain protected. See [search order](agent_workflow.md#domain-search).
+
+### Optional AutoQuant selection settings
+
+| CLI | `xslim.onnx.autotune` | Behavior |
+|---|---|---|
+| `--latency-tolerance 0.01` | `latency_tolerance=0.01` | Relative P50 margin in [0, 1]. Use 0.01 for 1%. Explicit zero allows only exact latency ties. |
+| `--initial-samples 64` | `initial_samples=64` | Positive prefix length up to the number of tuning files. Enables adaptive classification Top-1 and implies a 1% band if omitted. |
+
+Omit both to keep the full-list, minimum-P50 behavior. A margin alone uses the full list and supports all existing metrics. Expansion requires one classification example per NPY or named NPZ file. The list length caps expansion. Size and P95 constraints remain hard limits. See [selection details](agent_workflow.md#adaptive).
