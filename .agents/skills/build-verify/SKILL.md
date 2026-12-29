@@ -10,7 +10,7 @@ Defines how to verify a change before it is reported as done. Use it from
 
 ## 1. Environment
 
-- Python `>=3.9` (`pyproject.toml`); CI runs 3.12.
+- Python `>=3.11` (`pyproject.toml`). CI tests 3.11 and 3.12, with a separate TorchAO job.
 - Editable install for development:
 
 ```bash

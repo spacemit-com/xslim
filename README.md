@@ -4,7 +4,7 @@
 
 [![Version](https://img.shields.io/github/v/tag/spacemit-com/xslim?sort=semver&label=version&color=blue)](https://github.com/spacemit-com/xslim/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-%3E%3D3.9-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-%3E%3D3.11-blue.svg)](https://www.python.org/)
 
 **XSlim** is a Post-Training Quantization (PTQ) tool developed by [SpacemiT](https://www.spacemit.com). It integrates chip-optimized quantization strategies and provides a unified interface for ONNX model quantization via JSON configuration files.
 
@@ -22,6 +22,7 @@
 
 ## Features
 
+- [Native PyTorch](doc/examples.md#torchao) supports W8A8, W4A8 and W4A4 PTQ and QAT for Conv2d and Linear with an optional TorchAO frontend and a separate XSlimQuantizer. Initialize QAT from PTQ statistics with fixed scales or learned step sizes (LSQ).
 - [**Agent mode**](#agent-mode) lets dsh, Codex and Claude Code tune for accuracy and latency within a budget and produce a model you can rebuild independently
 - **INT8 / FP16 / Dynamic Quantization** – multiple precision levels for different deployment scenarios
 - **JSON-driven configuration** – simple, declarative quantization setup
@@ -35,6 +36,12 @@
 - **ONNX-based workflow** – built on the ONNX ecosystem
 
 ## Installation
+
+V3 supports dynamic INT8 for MatMul and Gemm with constant B. Choose [per-tensor or per-token activations](doc/examples.md#dynamic-token) without calibration.
+
+3.1 requires Python ≥3.11, ONNX ≥1.22.0 and <1.23, and ONNX Runtime ≥1.31.1 and <1.32. Keep your existing 2.x environment for Python 3.9/3.10. New graphs built with `xslim.make_onnx_model(graph)` default to opset 26. See [migration and opset selection](doc/configuration.md#v3) for existing models. The [v3 samples](samples/v3/) combine static, dynamic and weight-only INT8 with FP16 on different consumer edges.
+
+For native PyTorch quantization, install `python -m pip install '.[torchao]'` from source in a separate environment. Run `xslim torch capabilities --json` to check availability. The extra uses torch 2.8, torchvision 0.23 and torchao 0.13.0. The TorchAO extra is independent of ONNX policies. The legacy settings and top-level `xslim.XSlimQuantizer` remain unchanged.
 
 ```bash
 python -m pip install xslim
@@ -61,9 +68,19 @@ python -m pip install --upgrade build
 python -m build
 ```
 
+### Check your installation
+
+```bash
+xslim --version
+xslim capabilities --json
+xslim validate -i model.onnx --sample input.npy --json
+```
+
+Use `validate` directly on the source or exported ONNX model. Without a sample it checks the graph and session load only. Supply a preprocessed NPY or NPZ case to run inference. See [deployment checks](doc/examples.md#validate) for SpacemiT EP fallback diagnostics.
+
 ## Agent mode
 
-In the 2.2.0 development build, you can give **dsh, Codex or Claude Code** accuracy and performance targets, a device and a time budget. The agent uses the shared `xslim-tune` skill to choose candidates and adjust sensitive layers based on measurements. The XSlim CLI converts and evaluates models and saves the files needed for replay.
+With XSlim 3.1, you can give **dsh, Codex or Claude Code** accuracy and performance targets, a device and a time budget. The agent uses the shared `xslim-tune` skill to choose candidates and adjust sensitive layers based on measurements. The XSlim CLI converts and evaluates models and saves the files needed for replay.
 
 ### Enable the skill in a model project
 
@@ -84,7 +101,7 @@ Provide a floating-point ONNX model, representative samples and the preprocessin
 
 > Use `xslim-tune` to optimize `model.onnx`. The `data/` directory contains preprocessed calibration, tuning and independent validation sets with class labels. Target SpacemiT EP ORT Default on K3 with four threads. Keep the Top-1 drop within 0.5 percentage points of FP32 and P95 latency at or below 25 ms. Minimize P50 latency within one hour. Report accuracy, latency and model size for each candidate and deliver a passing model with replay commands.
 
-- The agent evaluates static INT8, dynamic INT8 and floating-point candidates separately. Either INT8 route can include FP16 and FP32 regions. Static INT8 requires calibration data.
+- V2 evaluates static and dynamic INT8 separately. A [v3 goal](samples/v3/goal.json) can authorize static, dynamic and weight-only INT8 in the same graph. Both support floating-point regions. Static regions require calibration inputs.
 - Start with a [classification goal](samples/v2/goal-task.json), a [numerical goal](samples/v2/goal-numeric.json) or a [COCO detection goal](samples/v2/goal-coco.json). For COCO evaluation install `python -m pip install ".[coco]"` and follow the [sample preparation guide](samples/README.md).
 - Use task metrics when available. If task evaluation is unavailable, compare outputs against FP32 on real inputs and mark task accuracy as unverified in the report.
 - For board acceptance, pass the matching EP library via `--ep-lib` on the target device. Host-only measurements leave board performance unverified. Only the `delivered` state confirms overall acceptance.

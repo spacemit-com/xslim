@@ -26,7 +26,7 @@
 | `output_prefix` | `string` | 模型文件名去后缀（输出追加 `.q.onnx`） | 输出文件名前缀 |
 | `working_dir` | `string` | `onnx_model` 所在目录 | 输出模型及中间文件的写入目录 |
 | `skip_onnxsim` | `bool` | `false` | 设为 `true` 可跳过量化前的 ONNX 模型简化 |
-| `opset` | `int` | 保持输入模型原有默认 ai.onnx opset | 在精简、量化和导出期间把默认 ai.onnx opset 转换到目标版本 |
+| `opset` | `int` | 旧配置入口至少升至 24，v2/v3 规则见下文 | 在精简、量化和导出期间把默认 ai.onnx opset 转换到目标版本 |
 
 ### 示例
 
@@ -301,7 +301,7 @@ XSlim 2.1.0 扩展了分析与校准阶段使用的 ONNX 执行器和量化 sock
 }
 ```
 
-## 2.2.0 开发版的 v2 配置
+## 兼容的 v2 配置
 
 新配置在顶层声明 `schema_version: 2` 与 `precision_policy`。可从 [JSON Schema](../src/xslim/precision-policy.schema.json) 查看策略字段。完整转换配置只接受这两个键和 `model_parameters`、`calibration_parameters`、`quantization_parameters`。不混用旧版 `precision_level`、`custom_setting`、`truncate_var_names` 和忽略列表。迁移时请核对旧版的局部 level 3，其语义是让可调整项保留浮点，不能直接映射为动态 INT8。
 
@@ -324,3 +324,66 @@ XSlim 2.1.0 扩展了分析与校准阶段使用的 ONNX 执行器和量化 sock
 `inspect` 对可用的常量卷积记录 `conv_weight_elements`。`plan` 的 `coverage` 含 `int8_nodes`、`int8_conv_weight_elements`、`conv_weight_elements` 和 `conv_weight_fraction`。最后一项分母为零时返回 null。静态或动态路线未选择任何 INT8 节点时状态为 `no_int8_target`，应按浮点回退报告。详见[卷积配方](knowledge_zh.md)。opset 升级新增的字面量 Constant 可转为 initializer，例如 Split 的长度输入，仍需验证原节点身份、域、顺序与输出。精确可表示且只供 FP16 使用的私有浮点标量常量可直接以 FP16 存储，公共或多精度共享的常量保留原类型。
 
 若 opset 升级导致模型的 FunctionProto 定义变化，转换会在写入前拒绝。对身份不变的图、节点、初始化权重与端口，保留说明文字和元数据。
+
+## 原生 Torch 能力查询
+
+`xslim torch capabilities --json` 仅检查当前解释器能否加载可选前端并构造 PTQ 和 QAT 标注器。查看 `result.available`、`versions`、`workflows` 和 `operators`。未安装兼容的 TorchAO 时，查询仍成功，`available` 为 false，并返回 `reason` 和 `install`。此结果不能证明某个模型可导出、可在目标板执行或获得加速。该探测独立于 `xslim capabilities`。Torch 量化从 [Python API](examples_zh.md#torchao) 进入，不经 ONNX JSON 策略。
+
+### Torch QAT 参数
+
+通过 `xslim.torch.pt2e.XSlimQuantizer(is_qat=True, ...)` 使用下表中的组合。能力查询返回的 `result.qat_qparams` 列出可用组合。原生 PTQ 不接受这两个参数。
+
+| qparam_init | qparam_update | 行为 |
+|---|---|---|
+| ema | ema | 两项都省略时的原有行为，移动平均观察器和伪量化同时启用 |
+| ptq | frozen | 单独指定 ptq 时的默认值，校准后锁定权重和激活的步长与零点 |
+| ptq | lsq | 权重和激活的步长可训练，零点固定 |
+
+PTQ 初始化使用 `xslim.torch.prepare` 和校准后的 `quantizer.initialize_qat`。有 BN 时先冻结统计量。只接受已校准的 XSlim 静态量化观察器图，不能传入已经转换的 ONNX。重复初始化或遗漏校准会报错。详见 [训练顺序](examples_zh.md#torchao)。
+
+### Torch 低位宽配置
+
+`XSlimQuantizer(weight_bits=4, activation_bits=8)` 选择 W4A8。两个参数都设为 4 得到 W4A4，默认值均为 8。只接受这三种组合。W4 的 PTQ 用 `is_qat=False`，QAT 要求 `is_qat=True, qparam_init="ptq"`，更新方式为 `frozen` 或 `lsq`。不支持 W4 的 EMA 路线。以 `xslim torch capabilities --json` 的 `result.precisions` 查询各精度允许的训练策略，不改变 ONNX JSON 路线。
+
+权重为逐输出通道对称量化，计算层激活输入为逐张量仿射量化。INT4 使用有符号范围 [-8, 7]，激活直方图按 16 个目标码计算，INT8 使用 [-128, 127]。LSQ 每个步长的梯度缩放分母为 sqrt(N × qmax)，其中 INT4 用 7、INT8 用 127。W4 保持计算层输出为浮点，直到下一个需要量化的输入边，避免在有界激活之前额外舍入。显式排除模块的语义不变。
+
+<a id="v3"></a>
+## 迁移到 v3 精度策略
+
+不带版本的配置沿用旧入口，`schema_version: 2` 保持单条 INT8 路线。`--dynq`、`--fp16` 仍走旧实现。旧全局 level 3 通过 ORT 适配器改写部分 Gemm、Attention、LSTM 和投影，还可能单独压缩其他权重。局部 level 3 让可调整的运算保留浮点。二者均不自动映射到 v3。精确复现旧结果时保留 2.x 环境。
+
+新配置使用 `schema_version: 3` 和 [精度策略](../src/xslim/precision-policy-v3.schema.json)，顶层字段和相对路径解析沿用 v2。去掉 `int8_mode`，将裸 `int8` 换成命名 profile。内置 `fp32`、`fp16` 和 `preserve`。后者保留原操作及端口类型。锁定 FP32 无法消除上游的舍入误差。
+
+| profile 模式 | 适用算子 | 参数 |
+|---|---|---|
+| `dynamic_int8` | B 为 FP32 常量矩阵且逻辑 K ≤ 66311 的 MatMul 或 Gemm | 运行时按张量或逐 Token 量化 UINT8 激活，对称 INT8 权重 |
+| `weight_only_int8` | Conv、Gemm、二维权重 MatMul、无分组 ConvTranspose | INT8 常量经标准 DQ 恢复，浮点计算 |
+| `static_int8` | v2 静态区域，包括 Conv、MatMul、Add 和 Relu | 沿用 v2 的激活、权重和偏置字段，输出标准 QDQ |
+
+动态 profile 的 `activation.granularity` 可选 `per_tensor`（默认）或 `per_token`，不接受静态校准或偏置量化选项。仅权重 profile 只接受 `weight` 选项。默认 `dtype` 为 `int8`、`symmetric` 为 true、`granularity` 为 `per_channel`，按存储布局的输出通道量化。改为 `per_tensor` 可使用标量尺度。可覆盖权重不能当常量冻结。静态选项省略时沿用 PPQ 默认策略。
+
+规则绑定原图。节点 ID 和唯一名称优先，其次为子图、结构条件、算子类型。所有命中规则的 `allowed` 按 profile 名取交集，锁定规则始终参与决策。规则冲突、空匹配、显式选择不支持时均报错。仅默认策略能按 `fallback` 顺序回退。存在已选静态区域时才读取校准样本。`reference` 使用浮点基线，`progressive` 使用已转换前驱和旁路的实际输出。
+
+v3 支持小于 2 GB 的标准浮点图，暂不接受嵌套图、局部函数、稀疏初始化器、训练图和已量化输入。请从原始浮点模型开始。含私有域、函数或大型外部权重的旧模型保留兼容入口。`xslim.make_onnx_model` 新建图默认使用 26。v3 处理已有图时保留源 opset，使用 INT8 时至少为 13。`model_parameters.opset` 指定精确版本，ORT 1.31.1 的目标上限为 26，IR 上限为 13。预览版本须显式请求且能够完成转换，默认不降级。直接调用旧转换函数时默认实参仍为 24，v2 沿用原版本规则。
+
+### 3.1 动态策略迁移
+
+符合条件的 Gemm 会命中 `dynamic_int8`，包括由默认策略选中的节点。若要保持此前的仅权重分类头，请显式将该 Gemm 绑定到 `weight_only_int8`。v2 动态策略仍限 MatMul，旧 level 3 沿用 ORT 适配器。升级后请新建 v3 工作区，确保计划与构建摘要包含新的覆盖范围与激活粒度。
+
+Gemm 先执行 `transA` 再统计激活，`transB` 离线并入权重布局，有限的 `alpha`、`beta` 以及可选广播输入 C 在 FP32 中处理。逐 Token 模式按最后一维 K 对每个逻辑行独立统计。[B, S, K] 的尺度形状为 [B, S, 1]，[M, K] 为 [M, 1]。权重粒度单独设置。为保留空序列维度，实际选用逐 Token 时最低 opset 为 14。不指定目标时会按需自动升级，显式指定低版本则报错。其他 INT8 策略仍最低为 13。
+
+## 安装检查与部署验证
+
+`xslim --version` 与 `xslim.__version__` 使用同一版本号。`xslim capabilities --json` 的 `result.runtime` 列出 Python、架构、ONNX、ORT 和可用执行提供者。插件注册前的列表无法证明目标设备可用。可选前端用 `xslim torch capabilities --json` 检查。`available` 表示 PT2E 准备能力，`onnx_export_available` 还会检查导出依赖。探测通过不保证每个模型都能转换。
+
+独立的 `plan` 和 `quantize` 对 v2/v3 支持相同的 `--opset N` 参数，单次覆盖 `model_parameters.opset`。配置中的相对路径仍以配置文件所在目录为准。版本化转换会阻止输出模型、计划和报告覆盖输入配置、原图及其引用的初始化器文件。
+
+| `xslim validate` 参数 | 行为 |
+|---|---|
+| `-i`、`--input` | 必填的 ONNX 文件。外部权重需保留在图中声明的相对位置。 |
+| `--sample PATH` | 支持重复传入预处理样本。单输入可用 NPY，多输入用键名与运行时输入完全一致的 NPZ。数组应非空、数值有限，且类型和形状匹配。 |
+| `--optimization-level` | 支持 `disabled`、`basic`、`extended` 和默认的 `all`，使用 XSlim 会话设置。 |
+| `--ep-lib PATH` | 注册 SpacemiT 默认后端，须提供至少一个样本。每种输入形状都需要 EP 执行证据。 |
+| `--cpu-fallback` | 默认 `report` 记录 EP 和 CPU 执行事件。`forbid` 需指定 EP 库，并且禁止 CPU 回退。 |
+
+命令先检查 ONNX 结构并创建 ORT 会话，再逐个执行样本并检查输出张量。`model_sha256` 仅覆盖 ONNX 文件。若 `external_data` 为 true，请另行记录外部权重的摘要。无样本时 `inference` 为 `not_run`。EP 分区按每种形状抽取一个样本。`task_accuracy` 和 `runtime_precision` 始终标为未验证。JSON 协议中，参数、图或样本错误返回 2，缺少 EP 输入返回 3，会话、推理或分区验证失败返回 5。查看首条错误码可定位失败阶段。

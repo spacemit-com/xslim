@@ -1,11 +1,13 @@
 """XSlim public API. Keep legacy symbols available without loading PPQ for inspection."""
 from importlib import import_module as _import_module
 
+from ._version import __version__
 from .precision import inspect_model, plan_model
+from .precision_v3 import make_onnx_model
 
 
 def quantize_onnx_model(path_or_config, input_onnx_model_or_path=None, output_path=None):
-    """Convert a v2 precision policy or dispatch an unchanged legacy configuration."""
+    """Convert a versioned precision policy or dispatch an unchanged legacy configuration."""
     from .policy import load_json
     from pathlib import Path
 
@@ -37,7 +39,7 @@ _EXPORTS = {
 }
 _LAZY = {name: module for module, names in _EXPORTS.items() for name in names.split()}
 _MODULES = [*_EXPORTS, "logger", "onnx_graph_helper", "onnxslim_pass", "ppq_decorator", "xslim_pipeline", "xslim_setting"]
-__all__ = ["quantize_onnx_model", "inspect_model", "plan_model", *_LAZY, *_MODULES]
+__all__ = ["make_onnx_model", "quantize_onnx_model", "inspect_model", "plan_model", *_LAZY, *_MODULES]
 
 
 def __getattr__(name):

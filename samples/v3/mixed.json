@@ -1,0 +1,27 @@
+{
+  "schema_version": 3,
+  "model_parameters": {"onnx_model": "model.onnx"},
+  "precision_policy": {
+    "default": "fp32",
+    "profiles": {
+      "patch": {"mode": "static_int8"},
+      "proj": {"mode": "dynamic_int8"},
+      "compact": {"mode": "weight_only_int8"}
+    },
+    "rules": [
+      {"id": "embed", "match": {"op_type": "Conv"}, "use": "patch", "locked": true},
+      {"id": "linear", "match": {"op_type": "MatMul", "constant_inputs": [1]},
+       "use": "proj", "allowed": ["proj", "compact", "fp32"]},
+      {"id": "head", "match": {"op_type": "Gemm"}, "use": "compact"},
+      {"id": "add", "match": {"op_type": "Add"}, "use": "fp16"}
+    ]
+  },
+  "quantization_parameters": {"finetune_level": 0},
+  "calibration_parameters": {
+    "source": "progressive",
+    "calibration_type": "minmax",
+    "calibration_step": 10,
+    "calibration_device": "cpu",
+    "input_parameters": [{"input_name": "image", "file_type": "npy", "data_list_path": "data/calibration.txt"}]
+  }
+}

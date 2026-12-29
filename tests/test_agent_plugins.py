@@ -15,7 +15,7 @@ SKILL = Path("skills/xslim-tune/SKILL.md")
 class AgentPluginsTest(unittest.TestCase):
     def test_manifests_resolve_to_one_bundle_and_plugin_version(self):
         version = json.loads((PLUGIN_DIR / "xslim/.codex-plugin/plugin.json").read_text())["version"]
-        self.assertRegex(version, r"^2\.2\.[0-9]+$")
+        self.assertEqual(version, (PLUGIN_DIR.parent / "VERSION_NUMBER").read_text().strip())
         for host, marketplace in (("claude", ".claude-plugin"), ("codex", ".agents/plugins")):
             manifest = json.loads((PLUGIN_DIR / marketplace / "marketplace.json").read_text())
             entry, = manifest["plugins"]

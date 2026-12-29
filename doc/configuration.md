@@ -26,7 +26,7 @@ Controls input/output paths and model pre-processing.
 | `output_prefix` | `string` | Model filename stem (output appends `.q.onnx`) | Prefix for the output file name |
 | `working_dir` | `string` | Directory containing `onnx_model` | Directory for the output model and intermediate files |
 | `skip_onnxsim` | `bool` | `false` | Set `true` to skip ONNX model simplification before quantization |
-| `opset` | `int` | Keep the model's default `ai.onnx` opset | Convert the default `ai.onnx` opset to a target version during simplify / quantize / export |
+| `opset` | `int` | Legacy config raises lower versions to 24. See v2/v3 below | Convert the default `ai.onnx` opset to a target version during simplify / quantize / export |
 
 ### Example
 
@@ -301,7 +301,7 @@ When a model contains an unsupported ONNX operator, XSlim still reports it durin
 }
 ```
 
-## Version 2 configuration in the 2.2.0 development build
+## Version 2 compatibility
 
 Set `schema_version: 2` and `precision_policy`. The [JSON Schema](../src/xslim/precision-policy.schema.json) covers the policy object. Other top-level fields are `model_parameters`, `calibration_parameters` and `quantization_parameters`. Keep legacy `precision_level`, `custom_setting`, `truncate_var_names` and ignore lists in legacy configurations. Legacy local level 3 preserves eligible computations in floating point. Check its effective behavior before migrating.
 
@@ -324,3 +324,66 @@ See [workspaces and replay](agent_workflow.md) and [calibration and attribution]
 Inspection reports `conv_weight_elements` for eligible constants. Plan `coverage` includes `int8_nodes`, `int8_conv_weight_elements`, `conv_weight_elements` and `conv_weight_fraction`. The fraction is null for a zero denominator. An INT8 route with no eligible targets reports `no_int8_target` and must be described as floating fallback. See [convolution recipes](knowledge.md). Literal Constant inputs added by opset conversion, such as Split sizes, can become initializers if source identities, domains, order and outputs remain intact. Exactly representable private float scalars consumed only in FP16 can be stored as FP16. Public and mixed-consumer literals retain their source type.
 
 Conversion rejects opset changes that alter FunctionProto definitions before writing. It restores annotations on graphs, nodes, initializers and ports with verified identity.
+
+## Native Torch capabilities
+
+`xslim torch capabilities --json` checks whether the current Python environment can load the optional frontend and construct both quantizers. Read `result.available`, `versions`, `workflows` and `operators`. Without a compatible TorchAO installation the query succeeds with `available: false`, `reason` and `install`. It does not establish model export, target execution or acceleration. The optional probe is separate from `xslim capabilities`. Use the [Python API](examples.md#torchao) for Torch models independently of ONNX JSON policies.
+
+### Torch QAT parameters
+
+Use these pairs with `xslim.torch.pt2e.XSlimQuantizer(is_qat=True, ...)`. The capability query lists the pairs in `result.qat_qparams`. Plain PTQ rejects both options.
+
+| qparam_init | qparam_update | Behavior |
+|---|---|---|
+| ema | ema | Original default when both are omitted. Use moving averages with fake quantization. |
+| ptq | frozen | Default for ptq initialization. Freeze both weight and activation scales and zero points. |
+| ptq | lsq | Train both weight and activation scales with fixed zero points. |
+
+Use `xslim.torch.prepare` and `quantizer.initialize_qat` after calibration. Freeze BN statistics first. This requires an XSlim static observer graph. Converted ONNX inputs, repeated initialization and uncalibrated observers are unsupported. See the [training sequence](examples.md#torchao).
+
+### Torch low-bit configurations
+
+Select W4A8 with `XSlimQuantizer(weight_bits=4, activation_bits=8)` or W4A4 with both set to 4. Both default to 8. Only these three combinations are valid. Use `is_qat=False` for W4 PTQ. W4 QAT requires `is_qat=True, qparam_init="ptq"` and either `frozen` or `lsq`. EMA is unavailable for W4. Check `result.precisions` from `xslim torch capabilities --json` for the strategies per precision. ONNX JSON routes are unchanged.
+
+Weights use symmetric quantization per output channel. Activation inputs use per-tensor affine quantization. INT4 uses [-8, 7] and 16 destination bins for activation histogram calibration. INT8 uses [-128, 127]. LSQ divides the step gradient by sqrt(N × qmax), where qmax is 7 for INT4 and 127 for INT8. W4 keeps compute outputs floating point until the next quantized input edge to avoid extra rounding before bounded activations. Module exclusions still apply.
+
+<a id="v3"></a>
+## Migrating to precision policy 3
+
+Keep an unversioned configuration for the original dispatch or use `schema_version: 2` for a single INT8 route. The CLI flags `--dynq` and `--fp16` retain legacy behavior. Legacy global level 3 uses the ORT adapter and can rewrite Gemm, Attention or LSTM and quantize other weights. Its local level 3 preserves adjustable floating operations. Neither maps automatically to v3. Keep a 2.x environment for exact historical comparisons.
+
+Use `schema_version: 3` with a [precision policy](../src/xslim/precision-policy-v3.schema.json). The top-level fields and file-relative paths follow v2. Remove `int8_mode` and replace bare `int8` with a named profile. The built-ins are `fp32`, `fp16` and `preserve`. The last retains the source operation and port types. An FP32 lock does not undo upstream rounding.
+
+| Profile mode | Eligible operations | Parameters |
+|---|---|---|
+| `dynamic_int8` | MatMul or Gemm with a constant FP32 matrix B and logical K ≤ 66311 | Dynamic UINT8 activations per tensor or per token, symmetric INT8 weights |
+| `weight_only_int8` | Conv, Gemm, MatMul with a matrix weight, ungrouped ConvTranspose | INT8 initializers and standard DQ, floating computation |
+| `static_int8` | v2 static regions, including Conv, MatMul, Add and Relu | v2 activation, weight and bias fields, standard QDQ |
+
+Dynamic profiles accept `activation.granularity` with `per_tensor` (default) or `per_token`. They do not accept static activation calibration fields or bias quantization. Weight-only profiles accept only `weight` options. Default `dtype` is `int8`, `symmetric` is true and `granularity` is `per_channel` along the stored output-channel axis. Use `per_tensor` for a scalar scale. Overridable weights cannot be frozen. Static profiles retain PPQ defaults when fields are omitted.
+
+Rules match the original graph. IDs and unique names outrank subgraphs, which outrank structural filters and then operator types. All matching `allowed` lists intersect by profile name. Locked rules participate at every priority. Conflicts, unmatched rules and unsupported explicit choices fail. Only the default follows `fallback` in order. Calibration is consumed only for selected static regions. `reference` uses the floating baseline. `progressive` observes actual converted predecessors and side paths.
+
+Use a floating standard model below 2 GB without nested graphs, local functions, sparse initializers or training graphs. Remove existing QDQ before selecting a new source, or start from the original float model. For old private domains, functions and large external models keep the legacy path. New graphs built with `xslim.make_onnx_model` default to 26. Existing v3 models keep their source opset, raised to at least 13 for INT8. `model_parameters.opset` is exact. The ORT 1.31.1 target ceiling is 26 and the IR ceiling is 13. Preview opsets require explicit, supported conversion. Omitting the target never silently downgrades. Direct legacy conversion helpers retain their default argument 24. V2 keeps its prior version logic.
+
+### Dynamic profiles in 3.1
+
+An eligible Gemm now follows `dynamic_int8` even when selected by the default. To keep a previously weight-only classifier, explicitly map that Gemm to a `weight_only_int8` profile. Keep v2 for the previous MatMul-only policy. Legacy level 3 still uses its ORT adapter. Start a new v3 workspace after upgrading so that the new coverage and activation granularity are included in the plan and build identities.
+
+Gemm applies `transA` before computing activation ranges and folds `transB` into the constant weight layout. Finite `alpha`, `beta` and the optional broadcast C are applied in FP32. MatMul and Gemm take one range per logical row for `per_token`. On [B, S, K] this produces [B, S, 1] scales. For [M, K] the shape is [M, 1]. Weight granularity is independent. Per-token mode needs opset 14 for empty sequence dimensions. Without an explicit target XSlim raises older inputs to at least 14 when this mode is selected. A lower explicit target fails. Other INT8 profiles retain the previous minimum of 13.
+
+## Installed CLI and deployment validation
+
+`xslim --version` and `xslim.__version__` use the same release identifier. `xslim capabilities --json` includes `result.runtime` (Python, architecture, ONNX, ORT and available providers). Providers shown before registering a plugin do not establish device support. Use `xslim torch capabilities --json` for the optional frontend. `available` checks PT2E preparation and `onnx_export_available` also checks the exporter dependency. A successful probe does not guarantee conversion of every model.
+
+Standalone `plan` and `quantize` accept the same optional `--opset N` for v2/v3. It overrides `model_parameters.opset` for this call. Paths in a configuration file remain relative to that file. The versioned conversion rejects an output, plan or report that aliases the source configuration, graph or referenced initializer file.
+
+| `xslim validate` option | Behavior |
+|---|---|
+| `-i`, `--input` | Required ONNX file. Keep its external data in the declared relative locations. |
+| `--sample PATH` | Repeat for preprocessed inputs. NPY accepts one input. NPZ keys must exactly match the runtime inputs. Use nonempty, finite arrays with the expected dtypes and shapes. |
+| `--optimization-level` | `disabled`, `basic`, `extended` or `all` (default), using XSlim session settings. |
+| `--ep-lib PATH` | Load the SpacemiT default backend. Supply at least one sample. Each distinct input shape must show EP execution. |
+| `--cpu-fallback` | `report` (default) records CPU events alongside EP execution. `forbid` requires an EP library and rejects CPU execution. |
+
+The command checks ONNX and opens an ORT session, then executes every supplied case and checks tensor outputs. `model_sha256` covers only the ONNX file. If `external_data` is true, track those weights separately. No sample gives `inference: not_run`. EP profiles use one case per shape. `task_accuracy` and `runtime_precision` remain unverified. The JSON envelope uses exit 2 for invalid arguments, ONNX or samples, 3 for missing EP inputs, and 5 for session, inference or provider failures. Inspect the first error code to locate the failing stage.

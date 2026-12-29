@@ -1,4 +1,4 @@
-"""Validate v2 requests before legacy settings can discard unrecognized keys."""
+"""Validate versioned requests before legacy settings can discard unrecognized keys."""
 import copy
 import json
 from functools import lru_cache
@@ -20,11 +20,37 @@ def load_json(path):
 
 
 @lru_cache(maxsize=1)
-def _validator():
+def _validator(version):
     from jsonschema import Draft202012Validator
 
     schema = files("xslim").joinpath("precision-policy.schema.json").read_text(encoding="utf-8")
-    return Draft202012Validator(json.loads(schema))
+    if version == 2:
+        return Draft202012Validator(json.loads(schema))
+    # Resolve shared match and calibration definitions offline, including from a wheel.
+    from referencing import Registry, Resource
+    from urllib.parse import urljoin
+
+    v3 = json.loads(files("xslim").joinpath("precision-policy-v3.schema.json").read_text(encoding="utf-8"))
+    uri = urljoin(v3["$id"], "precision-policy.schema.json")
+    registry = Registry().with_resource(uri, Resource.from_contents(json.loads(schema)))
+    return Draft202012Validator(v3, registry=registry)
+
+
+def _validate_v3(policy):
+    profiles = policy.get("profiles", {})
+    known = {"fp16", "fp32", "preserve", *profiles}
+    requested = {policy["default"], *policy.get("fallback", [])}
+    for rule in policy.get("rules", []):
+        requested.update([rule["use"], *rule.get("allowed", [])])
+    if requested - known:
+        raise ValueError(f"Unknown precision profiles: {sorted(requested - known)}")
+    for profile in profiles.values():
+        if profile["mode"] == "dynamic_int8":
+            profile.setdefault("activation", {"granularity": "per_tensor"})
+        if profile["mode"] != "static_int8" or "weight" in profile:
+            profile["weight"] = {"dtype": "int8", "symmetric": True, "granularity": "per_channel",
+                                 **profile.get("weight", {})}
+    return any(p["mode"] == "static_int8" for p in profiles.values())
 
 
 def _fields(value, allowed, path):
@@ -40,7 +66,7 @@ def _int(value, label, minimum=1, maximum=None):
         raise ValueError(f"Invalid {label}: {value!r}")
 
 
-def read_config(config):
+def read_config(config, *, opset=None):
     if isinstance(config, (str, Path)):
         path = Path(config).resolve()
         cfg = load_json(path)
@@ -50,13 +76,15 @@ def read_config(config):
         base = Path.cwd()
     _fields(cfg, ("schema_version", "model_parameters", "precision_policy", "calibration_parameters",
                   "quantization_parameters"), "configuration")
-    if type(cfg.get("schema_version")) is not int or cfg["schema_version"] != 2:
-        raise ValueError("precision_policy requires schema_version 2")
+    version = cfg.get("schema_version")
+    if type(version) is not int or version not in (2, 3):
+        raise ValueError("precision_policy requires schema_version 2 or 3")
     policy = cfg.get("precision_policy")
-    error = next(_validator().iter_errors(policy), None)
+    error = next(_validator(version).iter_errors(policy), None)
     if error:
         raise ValueError(f"Invalid precision_policy{error.json_path[1:]}: {error.message}")
     profiles = policy.get("profiles", {})
+    static = _validate_v3(policy) if version == 3 else policy["int8_mode"] == "static"
     seen = set()
     for rule in policy.get("rules", []):
         if rule["id"] in seen:
@@ -65,11 +93,12 @@ def read_config(config):
         for index in rule["match"].get("constant_inputs", []):
             _int(index, "constant_inputs", minimum=0)
         use = rule["use"]
-        if use not in profiles and use not in {"int8", "fp16", "fp32"}:
+        if version == 2 and use not in profiles and use not in {"int8", "fp16", "fp32"}:
             raise ValueError(f"Unknown profile {use}")
-        if "allowed" in rule and profiles.get(use, {}).get("mode", use) not in rule["allowed"]:
+        choice = use if version == 3 else profiles.get(use, {}).get("mode", use)
+        if "allowed" in rule and choice not in rule["allowed"]:
             raise ValueError(f"LOCK_CONFLICT: rule {rule['id']} disallows its own precision")
-    if policy["default"] not in profiles and policy["default"] not in {"int8", "fp16", "fp32"}:
+    if version == 2 and policy["default"] not in profiles and policy["default"] not in {"int8", "fp16", "fp32"}:
         raise ValueError("Unknown default precision/profile")
     params = cfg.setdefault("model_parameters", {})
     _fields(params, ("onnx_model", "working_dir", "output_prefix", "opset"), "model_parameters")
@@ -82,18 +111,20 @@ def read_config(config):
         prefix = params["output_prefix"]
         if not isinstance(prefix, str) or not prefix or prefix != Path(prefix).name or prefix in {".", ".."}:
             raise ValueError("output_prefix must be a file stem")
+    if opset is not None:
+        params["opset"] = opset
     if "opset" in params:
         _int(params["opset"], "opset")
     q = cfg.get("quantization_parameters", {})
     _fields(q, ("finetune_level", "analysis_enable"), "quantization_parameters")
     if "finetune_level" in q:
         _int(q["finetune_level"], "finetune_level", 0, 3)
-        if policy["int8_mode"] != "static":
+        if not static:
             raise ValueError("finetune_level requires static INT8")
     if type(q.get("analysis_enable", True)) is not bool:
         raise ValueError("analysis_enable must be boolean")
     if "calibration_parameters" in cfg:
-        if policy["int8_mode"] != "static":
+        if not static:
             raise ValueError("ROUTE_CONFLICT: only static INT8 accepts calibration_parameters")
         cal = cfg["calibration_parameters"]
         _fields(cal, ("calibration_step", "calibration_batch_size", "calibration_device",

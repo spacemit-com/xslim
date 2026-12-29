@@ -2,7 +2,7 @@
 
 中文 | [English](examples.md)
 
-常见 XSlim 量化场景的分步示例。所有示例均假设您已安装 XSlim（`python -m pip install xslim`）并已准备好 ONNX 模型。
+常见 XSlim 量化场景的分步示例。下列 ONNX 示例均假设您已安装 XSlim（`python -m pip install xslim`）并已准备好 ONNX 模型。
 
 可运行版本的示例请参阅 [samples](../samples/) 目录。
 
@@ -388,3 +388,159 @@ xslim quantize -c float.json -o converted.onnx --json
 ```
 
 [COCO 检测样例](../samples/v2/goal-coco.json)配合[切分脚本](../samples/v2/prepare_coco.py)使用。见[评测输入与框解码约定](evaluator_v2_zh.md)。
+
+## TorchAO
+
+原生 PyTorch 接口接受 FP32 模型和示例输入元组，用 `torch.export.export(strict=True)` 捕获。每个候选重新加载模型，捕获图可能与原模型共享参数。下面的例子假定校准迭代器返回输入张量。PTQ 使用 eval 模式。QAT 的 train 回调在 prepare 后创建优化器，计算任务损失并反向传播。关闭 observer 后仍保留伪量化。
+
+
+```python
+import torch
+from xslim.torch import prepare
+from xslim.torch.pt2e import XSlimQuantizer
+from torchao.quantization.pt2e import disable_observer, move_exported_model_to_eval
+from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e
+
+def int8(model, example, calibration, train=None):
+    qat = train is not None
+    quantizer = XSlimQuantizer(is_qat=qat)
+    prepared = prepare(model.train(qat), (example,), quantizer=quantizer, freeze_bn=qat)
+    with torch.no_grad():
+        for x in calibration:
+            prepared(x)
+    if qat:
+        prepared.apply(disable_observer)
+        train(prepared)
+        move_exported_model_to_eval(prepared)
+    return convert_pt2e(prepared), quantizer.decisions
+```
+
+卷积（包括分组和深度卷积）与全连接使用有符号 INT8。权重按输出通道对称量化，激活按张量仿射量化，范围均为 [-128, 127]。偏置和图输入输出保留浮点。残差加法与分叉输出不强制共享参数。用 `exclude_modules=("classifier",)` 排除一个模块及子模块。检查 `decisions` 确认标注命中，实际执行精度还需 profiling。
+
+TorchAO 0.13 的训练态 Conv-BN 融合会重写 BN 参数。默认 QAT 只接受标准训练态 Conv-BN（数值 padding，eps=1e-5，momentum=0.1）。带字符串 padding 的 Conv-BN 需要冻结统计量。`freeze_bn=True` 使用原始统计量和 eps 先折叠 Conv-BN，适合预训练模型的短程微调。若必须继续更新非默认 BN 的统计量，该路径不适用。含共享卷积参数或多消费者的危险折叠会报错。捕获前处理随机深度等依赖训练状态的控制流，导出图切换到 eval 不能恢复任意分支。完整示例见 [三个分类模型](../samples/README_zh.md#torchao)。
+
+### PTQ 初始化 QAT
+
+沿用上面的导入。先用直方图统计激活范围，按输出通道统计权重范围，校准时不做伪量化。若有 Dropout 或随机深度，在进入 prepare 前按模型要求关闭。下面使用分类任务损失。
+
+```python
+q = XSlimQuantizer(is_qat=True, qparam_init="ptq", qparam_update="lsq")
+prepared = prepare(model.train(), (example,), quantizer=q, freeze_bn=True)
+with torch.no_grad():
+    for x in calibration:
+        prepared(x)
+q.initialize_qat(prepared)
+optimizer = torch.optim.SGD(prepared.parameters(), lr=1e-5, momentum=0.9)
+for x, labels in train_loader:
+    optimizer.zero_grad(set_to_none=True)
+    loss = torch.nn.functional.cross_entropy(prepared(x), labels)
+    loss.backward()
+    optimizer.step()
+move_exported_model_to_eval(prepared)
+converted = convert_pt2e(prepared)
+```
+
+将 `qparam_update` 改为 `"frozen"` 即可冻结步长，普通网络权重仍会训练。在创建优化器之前必须调用一次 `initialize_qat`，原地切换伪量化并注册 LSQ 步长。只调用 `disable_observer` 不会完成这个切换。不要再次启用已冻结的观察器。保存恢复时，先在目标模型上完成相同阶段的初始化，再加载同策略的训练状态。
+
+### 导出 W4A8 和 W4A4
+
+沿用上面的导入，把 activation_bits 改成 8 即可使用 W4A8。QAT 按前面的训练流程传入相同位宽，校准后调用 `initialize_qat`，只能在 `convert_pt2e` 后导出。
+
+```python
+from xslim.torch.pt2e import XSlimQuantizer, export_onnx
+
+q = XSlimQuantizer(weight_bits=4, activation_bits=4)
+p = prepare(model.eval(), (example,), quantizer=q)
+with torch.no_grad():
+    for x in calibration:
+        p(x)
+converted = convert_pt2e(p)
+export_onnx(converted, (example,), "w4a4.onnx", input_names=["image"])
+```
+
+PyTorch 用 INT8 张量保存 4 位码。普通 torch.onnx.export 可能丢失 A4 限幅。此处的 `export_onnx` 读取转换图中的实际范围，对 W4 使用 opset 21，将权重和相关零点编码成 INT4，A4 的 Q/DQ 也用 INT4 零点。W8A8 继续用 opset 18。当前支持单文件、静态、同位宽策略的转换图。输出路径必须未被占用。
+
+ORT 1.24.3 CPU 上的 W4A4 模型建议显式使用下方优化级别。默认高级优化可能把 INT4 传播至不支持的池化算子，或在 Clip 融合时报错。实际内核精度须通过 profiling 确认。在 XSlim 对比中还应禁用偏置重写以保留原始 FP32 偏置。下方代码与本次实验的 CPU 评测设置一致。
+
+```python
+import onnxruntime as ort
+
+options = ort.SessionOptions()
+options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+options.intra_op_num_threads = 2
+options.inter_op_num_threads = 1
+options.add_session_config_entry("optimization.disable_specified_optimizers", "WeightBiasQuantization")
+options.add_session_config_entry("session.qdqisint8allowed", "1")
+options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+options.add_session_config_entry("session.inter_op.allow_spinning", "0")
+session = ort.InferenceSession("w4a4.onnx", options, providers=["CPUExecutionProvider"])
+```
+
+<a id="v3"></a>
+## 标准动态 INT8 和混合策略
+
+在仓库根目录执行以下命令。动态样例优先使用动态 MatMul，不适用时尝试仅权重 INT8，再回退 FP32。此配置无需校准。若只对比动态激活，请从 fallback 中移除 `compact`。
+
+```bash
+xslim plan -c samples/v3/dynamic.json -i model.onnx --json
+xslim quantize -c samples/v3/dynamic.json -i model.onnx -o output/dynamic.onnx --json
+```
+
+```python
+import xslim
+plan = xslim.plan_model("model.onnx", "samples/v3/dynamic.json")
+print(plan["coverage"], plan["target_opset"])
+xslim.quantize_onnx_model("samples/v3/dynamic.json", "model.onnx", "output/python.onnx")
+```
+
+使用[混合样例](../samples/v3/mixed.json)时，将 JSON 复制到分类模型旁。示例要求输入名为 `image`，图中包含 Conv、常量 B 的 MatMul、Gemm 和 Add。将预处理后的 NPY 放在 `data/` 下，文件相对路径按行写入 `data/calibration.txt`。按实际模型调整规则与名称，执行 `xslim quantize -c mixed.json -o mixed.onnx --json`。查看 `mixed.plan.json` 中的决策和 `mixed.report.json` 中的实际算子、INT8 编码存储与校准证据。另见 [Agent 示例](agent_workflow_zh.md#v3)。
+
+<a id="dynamic-token"></a>
+## 动态 Gemm 和逐 Token 激活
+
+```bash
+xslim quantize -c samples/v3/dynamic.json -i model.onnx -o tensor.onnx --json
+xslim quantize -c samples/v3/dynamic_token.json -i model.onnx -o token.onnx --json
+```
+
+两个示例仅改变激活粒度。都对符合条件的 Gemm 和 MatMul 使用动态 INT8，依次回退至仅权重和 FP32。同一个模型也可以按规则为投影选择不同粒度。
+
+```json
+{
+  "schema_version": 3,
+  "precision_policy": {
+    "default": "fp32",
+    "profiles": {
+      "whole": {"mode": "dynamic_int8", "activation": {"granularity": "per_tensor"}},
+      "rows": {"mode": "dynamic_int8", "activation": {"granularity": "per_token"}}
+    },
+    "rules": [
+      {"id": "attention", "match": {"op_type": "MatMul", "constant_inputs": [1]}, "use": "rows"},
+      {"id": "classifier", "match": {"op_type": "Gemm"}, "use": "whole"}
+    ]
+  }
+}
+```
+
+检查计划中的 `dynamic_activations` 计数，以及实现报告中的 `source_op_type`、`activation_granularity`、`activation_scale` 和 `activation_zero_point`。后两项是运行时计算的图张量名称。请在部署环境核对分区。逐 Token 增加归约、逐行量化和整数零点补偿，可能无法复用逐张量融合，并触发 CPU 回退。
+
+<a id="validate"></a>
+## 部署前验证
+
+在源码根目录准备符合条件的浮点模型和预处理输入。规划和转换使用相同的目标版本，核对计划摘要与转换结果中的摘要一致后再读取报告。
+
+```bash
+xslim plan -c samples/v3/dynamic.json -i model.onnx --opset 24 --json
+xslim quantize -c samples/v3/dynamic.json -i model.onnx -o out/model.onnx --opset 24 --json
+xslim validate -i out/model.onnx --json
+xslim validate -i out/model.onnx --sample input.npy --json
+```
+
+多输入模型可为每组样本准备一个按输入名保存数组的 NPZ。需要在目标机检查多个形状时，将 `SPACEMIT_EP_LIB` 指向本机安装的插件库，使用未经插桩的交付模型执行。
+
+```bash
+xslim validate -i encoder.onnx --sample short.npz --sample long.npz \
+  --ep-lib "$SPACEMIT_EP_LIB" --cpu-fallback report --json
+```
+
+逐个形状查看 `result.partitions`。部署要求禁止回退时再用 `--cpu-fallback forbid` 检查。若怀疑优化器影响加载，可用 `--optimization-level basic` 做对照诊断，最终仍按实际部署设置验收。任务精度和延迟请用工作区评测流程验证。

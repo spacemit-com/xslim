@@ -4,6 +4,7 @@
 import hashlib
 import json
 import math
+import platform
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -185,11 +186,18 @@ def _register(ep_lib):
 def probe_device(ep_lib):
     """Check library presence and discovery before reserving a board trial."""
     device, identity = _register(ep_lib)
-    return {"ep_device_id": device.device.device_id, "ep_sha256": identity, "ort_version": ort.__version__}
+    return {"ep_device_id": device.device.device_id, "ep_sha256": identity, "ort_version": ort.__version__,
+            "architecture": platform.machine()}
 
 
 def _session(path, target, device=None, profile=None):
     opts = ort.SessionOptions()
+    levels = {"disabled": ort.GraphOptimizationLevel.ORT_DISABLE_ALL, "basic": ort.GraphOptimizationLevel.ORT_ENABLE_BASIC,
+              "extended": ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED, "all": ort.GraphOptimizationLevel.ORT_ENABLE_ALL}
+    level = target.get("optimization_level", "all")
+    if level not in levels:
+        raise ValueError("Unknown ORT optimization_level")
+    opts.graph_optimization_level = levels[level]
     opts.intra_op_num_threads = _integer(target.get("intra_threads", 1), "intra_threads")
     opts.inter_op_num_threads = _integer(target.get("inter_threads", 1), "inter_threads")
     for key, value in SESSION_CONFIG.items():
@@ -213,8 +221,7 @@ def _session(path, target, device=None, profile=None):
     return runner
 
 
-def _runner(path, goal, ep_lib, inputs):
-    target = goal.get("target", {})
+def _open_runner(path, target, ep_lib):
     if target.get("runner", "spacemit.ort_default") != "spacemit.ort_default":
         raise ValueError("Unsupported runner")
     if target.get("cpu_fallback", "report") not in ("report", "forbid"):
@@ -223,12 +230,52 @@ def _runner(path, goal, ep_lib, inputs):
         raise ValueError("Invalid dense_accuracy_level")
     device, digest = _register(ep_lib) if ep_lib is not None else (None, None)
     runner = _session(path, target, device)
-    evidence = {"backend": "cpu" if device is None else "spacemit.ort_default",
+    evidence = {"backend": "cpu" if device is None else "spacemit.ort_default", "architecture": platform.machine(),
                 "device_verified": device is not None, "ort_version": ort.__version__,
-                "session_config": dict(SESSION_CONFIG),
+                "session_config": dict(SESSION_CONFIG), "optimization_level": target.get("optimization_level", "all"),
+                "intra_threads": target.get("intra_threads", 1), "inter_threads": target.get("inter_threads", 1),
                 "ep_sha256": digest, "unverified": ["spacemit.ort_default"] if device is None else []}
     if target.get("runtime_precision_required"):
         evidence["unverified"].append("runtime_precision")
+    if device is not None:
+        for key in ("architecture", "ep_sha256", "ort_version"):
+            if key in target and target[key] != evidence[key]:
+                raise ValueError(f"EVIDENCE_MISMATCH: expected {key}={target[key]}, got {evidence[key]}")
+    return runner, device, evidence
+
+
+def _profile_shapes(path, target, device, names, buckets, fmt=None):
+    """Check one real input per shape using separate instrumented sessions."""
+    evidence = {}
+    if device is not None:
+        evidence["ep_device_id"] = device.device.device_id
+        evidence["providers"] = []
+        evidence["partitions"] = []
+        with TemporaryDirectory() as tmp:
+            for idx, (shape, paths) in enumerate(buckets.items()):
+                probe = _session(path, target, device, Path(tmp) / f"probe_{idx}")
+                probe.run(None, load_sample(paths[0], names, fmt))
+                events = json.loads(Path(probe.end_profiling()).read_text(encoding="utf-8"))
+                nodes = [e for e in events if e.get("cat") == "Node" and e.get("args", {}).get("provider")]
+                providers = {e["args"]["provider"] for e in nodes}
+                if _EP_NAME not in providers:
+                    raise RuntimeError("No SpacemiT execution in this shape's ORT profile")
+                if target.get("cpu_fallback") == "forbid" and providers != {_EP_NAME}:
+                    raise RuntimeError("Forbidden fallback detected in ORT profile")
+                evidence["providers"].append(sorted(providers))
+                cpu = [e for e in nodes if e["args"]["provider"] == "CPUExecutionProvider"]
+                evidence["partitions"].append({
+                    "shape": dict(shape),
+                    "ep_events": sum(e["args"]["provider"] == _EP_NAME for e in nodes),
+                    "cpu_events": len(cpu), "cpu_profile_us": sum(e.get("dur", 0) for e in cpu),
+                    "cpu_nodes": [e.get("name") for e in cpu], "kernel_dtype": "unverified",
+                })
+    return evidence
+
+
+def _runner(path, goal, ep_lib, inputs):
+    target = goal.get("target", {})
+    runner, device, evidence = _open_runner(path, target, ep_lib)
     names = [v.name for v in runner.get_inputs()]
     buckets = {}
     for sample in inputs:
@@ -239,21 +286,7 @@ def _runner(path, goal, ep_lib, inputs):
         declared = {tuple((k, tuple(s)) for k, s in sorted(group.items())) for group in target["shapes"]}
         if declared != buckets.keys():
             raise ValueError("Input shape coverage differs from target.shapes")
-    if device is not None:
-        evidence["ep_device_id"] = device.device.device_id
-        evidence["providers"] = []
-        with TemporaryDirectory() as tmp:
-            for idx, paths in enumerate(buckets.values()):
-                probe = _session(path, target, device, Path(tmp) / f"probe_{idx}")
-                probe.run(None, load_sample(paths[0], names, goal["inputs"].get("format")))
-                events = json.loads(Path(probe.end_profiling()).read_text(encoding="utf-8"))
-                providers = {e["args"]["provider"] for e in events
-                             if e.get("cat") == "Node" and e.get("args", {}).get("provider")}
-                if _EP_NAME not in providers:
-                    raise RuntimeError("No SpacemiT execution in this shape's ORT profile")
-                if target.get("cpu_fallback") == "forbid" and providers != {_EP_NAME}:
-                    raise RuntimeError("Forbidden fallback detected in ORT profile")
-                evidence["providers"].append(sorted(providers))
+    evidence.update(_profile_shapes(path, target, device, names, buckets, goal["inputs"].get("format")))
     return runner, names, buckets, evidence
 
 

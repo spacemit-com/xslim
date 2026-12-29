@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spacemit-com.github.io/xslim/precision-policy-v3.schema.json",
+  "title": "XSlim consumer precision policy v3",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["default"],
+  "properties": {
+    "default": {"$ref": "#/$defs/token"},
+    "fallback": {"$ref": "#/$defs/tokens"},
+    "profiles": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/name"},
+      "additionalProperties": {"$ref": "#/$defs/profile"}
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "match", "use"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "match": {"$ref": "precision-policy.schema.json#/$defs/match"},
+          "use": {"$ref": "#/$defs/token"},
+          "allowed": {"$ref": "#/$defs/tokens"},
+          "locked": {"type": "boolean"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": {"$ref": "precision-policy.schema.json#/$defs/profileName", "not": {"const": "preserve"}},
+    "token": {"anyOf": [{"enum": ["preserve", "fp32", "fp16"]}, {"$ref": "#/$defs/name"}]},
+    "tokens": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/token"}},
+    "profile": {
+      "type": "object",
+      "required": ["mode"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["static_int8", "dynamic_int8", "weight_only_int8"]},
+        "weight": {
+          "$ref": "precision-policy.schema.json#/$defs/profile/properties/weight",
+          "properties": {"symmetric": {"const": true}}
+        },
+        "activation": {"type": "object"},
+        "bias": {"$ref": "precision-policy.schema.json#/$defs/profile/properties/bias"}
+      },
+      "if": {"properties": {"mode": {"const": "static_int8"}}},
+      "then": {"properties": {"activation": {"$ref": "precision-policy.schema.json#/$defs/activation"}}},
+      "else": {
+        "not": {"required": ["bias"]},
+        "if": {"properties": {"mode": {"const": "dynamic_int8"}}},
+        "then": {
+          "properties": {
+            "activation": {
+              "additionalProperties": false,
+              "required": ["granularity"],
+              "properties": {"granularity": {"enum": ["per_tensor", "per_token"]}}
+            }
+          }
+        },
+        "else": {"not": {"required": ["activation"]}}
+      }
+    }
+  }
+}

@@ -4,7 +4,7 @@
 
 [![版本](https://img.shields.io/github/v/tag/spacemit-com/xslim?sort=semver&label=%E7%89%88%E6%9C%AC&color=blue)](https://github.com/spacemit-com/xslim/releases)
 [![许可证](https://img.shields.io/badge/许可证-Apache%202.0-green.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-%3E%3D3.9-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-%3E%3D3.11-blue.svg)](https://www.python.org/)
 
 **XSlim** 是 [SpacemiT](https://www.spacemit.com) 推出的离线（Post-Training）量化工具，集成了已经调整好的适配芯片的量化策略，使用 JSON 配置文件调用统一接口实现 ONNX 模型量化。
 
@@ -22,6 +22,7 @@
 
 ## 特性
 
+- [原生 PyTorch](doc/examples_zh.md#torchao) 可选安装 TorchAO 后，使用独立的 XSlimQuantizer 对 Conv2d 和 Linear 进行 W8A8、W4A8 和 W4A4 的 PTQ 与 QAT。可用 PTQ 结果初始化 QAT，冻结或学习量化步长（LSQ）。
 - [**Agent 模式**](#agent-模式)支持在 dsh、Codex 和 Claude Code 中按精度、时延和预算约束调优，并可独立复现交付模型
 - **INT8 / FP16 / 动态量化** — 多种精度级别满足不同部署场景
 - **JSON 驱动配置** — 简洁的声明式量化设定
@@ -35,6 +36,12 @@
 - **基于 ONNX** — 构建在 ONNX 生态系统之上
 
 ## 安装
+
+v3 的标准 ONNX 动态 INT8 支持常量 B 的 MatMul 和 Gemm。激活可选[逐张量与逐 Token](doc/examples_zh.md#dynamic-token)，无需校准。
+
+3.1 要求 Python ≥3.11、ONNX ≥1.22.0 且 <1.23、ONNX Runtime ≥1.31.1 且 <1.32。仍需 Python 3.9/3.10 的用户请保留原 2.x 环境。新建图用 `xslim.make_onnx_model(graph)` 默认输出 opset 26。已有模型的版本选择和迁移规则见 [v3 配置](doc/configuration_zh.md#v3)。用 [v3 样例](samples/v3/) 可按消费边组合静态 INT8、动态 INT8、仅权重 INT8 和 FP16。
+
+在独立环境中从源码运行 `python -m pip install '.[torchao]'` 可启用原生 PyTorch 量化。用 `xslim torch capabilities --json` 检查可用性。该扩展使用 torch 2.8、torchvision 0.23 和 torchao 0.13.0。原生 TorchAO 与 ONNX 策略相互独立。旧配置和顶层 `xslim.XSlimQuantizer` 均不变。
 
 ```bash
 python -m pip install xslim
@@ -61,9 +68,19 @@ python -m pip install --upgrade build
 python -m build
 ```
 
+### 检查已安装的工具链
+
+```bash
+xslim --version
+xslim capabilities --json
+xslim validate -i model.onnx --sample input.npy --json
+```
+
+`validate` 可独立检查原始 ONNX 或转换产物。省略样本时只检查图与会话加载。提供预处理后的 NPY 或 NPZ 可验证实际推理。参见[部署前检查](doc/examples_zh.md#validate)，了解如何定位 SpacemiT EP 回退。
+
 ## Agent 模式
 
-从 2.2.0 开发版开始，你可以在 **dsh、Codex 或 Claude Code** 中用自然语言给出精度和性能要求、目标设备与时间预算。Agent 通过共享技能 `xslim-tune` 选择量化方案，根据实测结果调整敏感层。XSlim CLI 负责转换、评测并保存复现所需的文件。
+使用 XSlim 3.1 时，你可以在 **dsh、Codex 或 Claude Code** 中用自然语言给出精度和性能要求、目标设备与时间预算。Agent 通过共享技能 `xslim-tune` 选择量化方案，根据实测结果调整敏感层。XSlim CLI 负责转换、评测并保存复现所需的文件。
 
 ### 在模型工程中启用
 
@@ -84,7 +101,7 @@ python plugins/install.py --host codex --project "$PROJECT"
 
 > 请用 `xslim-tune` 优化 `model.onnx`。`data/` 中有预处理后的校准集、调优集、独立验证集和分类标签。目标是 K3 上的 SpacemiT EP ORT Default，4 线程。相对 FP32 的 Top-1 下降最多 0.5 个百分点，P95 延迟不超过 25 ms。请在 1 小时内尽量降低 P50 延迟，列出各方案的精度、时延和模型大小，交付达标模型和复现命令。
 
-- Agent 分别评测静态 INT8、动态 INT8 和浮点方案。每个 INT8 方案都可混合 FP16 和 FP32。静态 INT8 需要校准数据。
+- v2 分别评测静态和动态 INT8。[v3 目标](samples/v3/goal.json)可授权在同一图中组合静态、动态和仅权重 INT8。两版都支持混合浮点区域，选中静态区域后需要校准数据。
 - 可以参考[分类目标](samples/v2/goal-task.json)、[数值一致性目标](samples/v2/goal-numeric.json)或 [COCO 检测目标](samples/v2/goal-coco.json)准备数据。COCO 评测需安装 `python -m pip install ".[coco]"`，详见[样本准备](samples/README_zh.md)。
 - 优先用业务指标验收。缺少业务评测条件时，可在真实输入上比较候选模型与 FP32 的输出，报告会注明“业务精度未验证”。
 - 板端验收需在目标机上通过 `--ep-lib` 指定匹配的 EP 库。仅有主机测量结果时，板端性能仍待验证。只有 `delivered` 表示整体验收通过。

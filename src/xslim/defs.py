@@ -2,29 +2,14 @@
 # Copyright (c) 2023 SpacemiT. All rights reserved.
 import logging
 import os
-from pathlib import Path as _Path
 from enum import Enum
 from typing import Optional
 
 import onnx
 
+from ._version import __version__
 from .logger import (xslim_debug, xslim_error, xslim_info, xslim_trace,
                      xslim_warning)
-
-
-def _get_version():
-    # Prefer the version from the local source tree (VERSION_NUMBER) when available.
-    module = _Path(__file__).resolve()
-    if module.parents[1].name == "src":
-        version_file = module.parents[2] / "VERSION_NUMBER"
-        if version_file.is_file():
-            return version_file.read_text(encoding="utf-8").strip()
-    # Fall back to the installed package metadata when VERSION_NUMBER is not present.
-    try:
-        from importlib.metadata import version, PackageNotFoundError
-        return version('xslim')
-    except (ImportError, PackageNotFoundError):
-        return "unknown"
 
 
 class XQUANT_GLOBAL_CONFIGURATION:
@@ -47,7 +32,7 @@ class XQUANT_GLOBAL_CONFIGURATION:
 
         self.analyse_steps = 16
 
-        self.version = _get_version()
+        self.version = __version__
 
 
 PASSIVE_OPERATIONS = {

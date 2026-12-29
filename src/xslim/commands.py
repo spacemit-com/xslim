@@ -16,10 +16,27 @@ class Parser(argparse.ArgumentParser):
 
 
 def capabilities():
-    from .defs import XQUANT_CONFIG
+    import platform
+    import onnx
+    import onnxruntime as ort
+    from ._version import __version__
+    from .precision_v3 import DEFAULT_OPSET, MAX_TARGET_OPSET, MIN_INT8_OPSET, MIN_TOKEN_OPSET, QUANT_MODES, WEIGHT_OPS
     return {
-        "version": XQUANT_CONFIG.version,
-        "config_versions": [1, 2],
+        "version": __version__,
+        "runtime": {"python": platform.python_version(), "onnx": onnx.__version__,
+                    "onnxruntime": ort.__version__, "architecture": platform.machine(),
+                    "available_providers": ort.get_available_providers()},
+        "commands": ["capabilities", "torch capabilities", "inspect", "plan", "quantize", "validate",
+                     "analyze", "search-local", "recipe", "knowledge"],
+        "config_versions": [1, 2, 3],
+        "workspace_versions": [{"goal": 1, "policy": 2, "patch": 1}, {"goal": 2, "policy": 3, "patch": 2}],
+        "v3": {"profile_modes": list(QUANT_MODES), "weight_only": sorted(WEIGHT_OPS),
+               "dynamic": ["MatMul", "Gemm"], "dynamic_activation": ["per_tensor", "per_token"],
+               "per_token_min_opset": MIN_TOKEN_OPSET,
+               "default_new_opset": DEFAULT_OPSET, "max_target_opset": MAX_TARGET_OPSET,
+               "int8_min_opset": MIN_INT8_OPSET, "calibration": ["reference", "progressive"],
+               "requires": "standard floating ONNX, in-memory (<2 GB), no nested graphs or functions",
+               "analysis": ["sensitivity", "profiles"]},
         "recipe_capabilities": ["fp16", "local_replay"],
         "workspace_commands": ["prepare", "plan", "quantize", "resume", "status", "compare", "evaluate",
                                "benchmark", "analyze", "search-local", "finalize", "export", "replay", "verify"],
@@ -42,9 +59,25 @@ def execute(argv):
         from .knowledge.cli import run
         return run(argv)
     parser = Parser(prog=f"xslim {command}", allow_abbrev=False)
+    if command == "torch":
+        parser.add_argument("action", choices=["capabilities"])
+        parser.parse_args(rest)
+        from .torch import capabilities as torch_capabilities
+        return torch_capabilities()
     if command == "capabilities":
         parser.parse_args(rest)
         return capabilities()
+    if command == "validate":
+        parser.add_argument("-i", "--input", required=True, type=Path, help="Exported ONNX model")
+        parser.add_argument("--sample", type=Path, action="append", default=[],
+                            help="Preprocessed NPY or named NPZ input. Repeat for multiple cases.")
+        parser.add_argument("--ep-lib", type=Path, help="SpacemiT EP shared library (requires --sample)")
+        parser.add_argument("--cpu-fallback", choices=["report", "forbid"], default="report")
+        parser.add_argument("--optimization-level", choices=["disabled", "basic", "extended", "all"], default="all")
+        args = parser.parse_args(rest)
+        from .validation import validate_model
+        return validate_model(args.input, args.sample, ep_lib=args.ep_lib, cpu_fallback=args.cpu_fallback,
+                              optimization_level=args.optimization_level)
     if command == "inspect":
         parser.add_argument("-i", "--input", required=True)
         parser.add_argument("-o", "--output")
@@ -65,12 +98,13 @@ def execute(argv):
     if command in ("plan", "quantize") and not workspace:
         parser.add_argument("-c", "--config", required=True)
         parser.add_argument("-i", "--input")
+        parser.add_argument("--opset", type=int, help="Override the policy target opset")
         if command == "quantize":
             parser.add_argument("-o", "--output")
         args = parser.parse_args(rest)
         if command == "quantize":
-            return convert_model(args.config, args.input, args.output)[1]
-        cfg = read_config(args.config)
+            return convert_model(args.config, args.input, args.output, opset=args.opset)[1]
+        cfg = read_config(args.config, opset=args.opset)
         return plan_model(args.input or cfg["model_parameters"].get("onnx_model"), cfg)
     from .workspace import run
     return run(command, parser, rest)

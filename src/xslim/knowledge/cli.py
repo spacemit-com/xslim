@@ -49,6 +49,8 @@ def _recipe(argv):
     parser.add_argument("--conv-weight-fraction", type=float)
     parser.add_argument("--route", choices=ROUTES)
     parser.add_argument("--capabilities", help="Comma-separated capability names")
+    parser.add_argument("--policy-version", type=int, choices=(2, 3), default=2,
+                        help="Emit a single-route policy v2 or mapped v3 profiles with recipe apply")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--profile")
     source.add_argument("--workspace")
@@ -88,7 +90,19 @@ def _recipe(argv):
     if not args.route and len(allowed) != 1:
         raise ValueError("Choose one compatible INT8 route")
     route = args.route or allowed.pop()
-    return {"schema_version": 2, "precision_policy": expand_recipes(data, route, selected, capabilities=caps)}
+    policy = expand_recipes(data, route, selected, capabilities=caps)
+    if args.policy_version == 3:
+        policy.pop("int8_mode")
+        if route != "none":
+            policy["profiles"] = {route: {"mode": route + "_int8"}}
+            for item in [policy, *policy.get("rules", [])]:
+                for key in ("default", "use"):
+                    if item.get(key) == "int8":
+                        item[key] = route
+                for key in ("fallback", "allowed"):
+                    if key in item:
+                        item[key] = [route if t == "int8" else t for t in item[key]]
+    return {"schema_version": args.policy_version, "precision_policy": policy}
 
 
 def _knowledge(argv):

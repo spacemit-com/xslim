@@ -6,8 +6,10 @@ XSlim provides post-training quantization for floating-point ONNX models on Spac
 
 ## Start here
 
+- [Deployment checks](examples.md#validate) verify ONNX loading, inputs, outputs and SpacemiT EP fallback.
+- [Native PyTorch INT8 / INT4 PTQ and QAT](examples.md#torchao) uses the optional TorchAO frontend.
 - [Installation and quick start](../README.md) covers direct conversion, versions and compatibility. Existing 2.1.x configurations still work.
-- Follow the [2.2.0 development workflow](agent_workflow.md) from the first session through data preparation, workspaces, target checks, independent replay and troubleshooting.
+- Follow the [3.1 Agent workflow](agent_workflow.md) from the first session through data preparation, workspaces, target checks, independent replay and troubleshooting.
 
 ## Find a guide by task
 

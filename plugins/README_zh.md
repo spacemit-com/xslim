@@ -9,7 +9,7 @@ python -m pip install .
 xslim capabilities --json
 ```
 
-先核对实际引擎版本与 v2 能力。每个宿主选择一种安装方式，安装后重开会话。
+先核对实际引擎版本与 `config_versions`（混合命名策略需包含 3）。每个宿主选择一种安装方式，安装后重开会话。
 
 ## 仅在当前工程启用
 

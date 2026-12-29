@@ -34,6 +34,12 @@ def digest(value):
     return hashlib.sha256(data).hexdigest()
 
 
+def policy_digest(cfg):
+    """An explicit opset constrains future edits even when it equals today's source version."""
+    settings = {k: v for k, v in cfg.items() if k != "model_parameters"}
+    return digest([settings, cfg.get("model_parameters", {}).get("opset")])
+
+
 def read_model(source):
     if isinstance(source, onnx.ModelProto):
         m = source
@@ -265,8 +271,12 @@ def plan_model(source, config):
     """Return an executable decision per source node without running calibration."""
     cfg = read_config(config)
     policy = cfg["precision_policy"]
-    route = policy["int8_mode"]
+    v3 = cfg["schema_version"] == 3
+    route = None if v3 else policy["int8_mode"]
     m = read_model(source)
+    if v3:
+        from .precision_v3 import describe_plan, dynamic_supported, resolve, source_opset
+        version = source_opset(m)
     nodes = m.graph.node
     for node in nodes:
         if node.domain in ("", "ai.onnx", "com.microsoft") and (
@@ -282,8 +292,12 @@ def plan_model(source, config):
     graph_inputs = {x.name for x in m.graph.input}
     constants = {w.name: w for w in m.graph.initializer if w.name not in graph_inputs}
     overridable = graph_inputs.intersection(w.name for w in m.graph.initializer)
-    types = value_types(onnx.shape_inference.infer_shapes(m, check_type=True))
-    capabilities = [_capability(n, types, constants, route) for n in nodes]
+    inferred = onnx.shape_inference.infer_shapes(m, check_type=True)
+    types = value_types(inferred)
+    capabilities = [_capability(n, types, constants, route or "none") for n in nodes]
+    if v3:
+        shapes = {t.name: _describe(t)["shape"] for t in (*inferred.graph.input, *inferred.graph.value_info)}
+        shapes.update({t.name: list(t.dims) for t in inferred.graph.initializer})
     matches = defaultdict(list)
     excluded = {}
     for rule in policy.get("rules", []):
@@ -291,19 +305,37 @@ def plan_model(source, config):
         if not hit:
             raise ValueError(f"UNMATCHED_RULE: {rule['id']}")
         preserved = [i for i in hit if capabilities[i] == ["preserve"]]
+        if v3 and rule["use"] == "preserve":
+            preserved = []
         if len(preserved) == len(hit):
             raise ValueError(f"UNSUPPORTED: {rule['id']} matched only protected structural or non-float ports")
         if preserved:
             excluded[rule["id"]] = [profile["nodes"][i]["id"] for i in preserved]
+        protected = set(preserved)
         for i in hit:
-            if capabilities[i] != ["preserve"]:
+            if i not in protected:
                 matches[i].append((rank, rule))
     decisions = profile["nodes"]
     for i, n in enumerate(nodes):
         choices = capabilities[i]
+        if v3:
+            routes = {"static": _capability(n, types, constants, "static"),
+                      "dynamic": dynamic_supported(n, types, shapes, constants, MAX_DYNAMIC_K)}
+            decisions[i].update(resolve(n, policy, matches[i], dict(routes, none=choices), types,
+                                        constants, overridable), group_id="g_" + decisions[i]["id"][2:])
+            continue
         spec, rules, locked, allowed, fallback = _resolve(n, choices, policy, matches[i], constants, overridable)
         decisions[i].update(precision=spec["mode"], profile=spec, rules=rules, locked=locked,
                             allowed=allowed, fallback_from=fallback, group_id="g_" + decisions[i]["id"][2:])
+    if v3:
+        indices = [i for i, n in enumerate(decisions) if n["precision"] == "static_int8"]
+        regions = _partition(indices, parents, children)
+        plan = describe_plan(decisions, regions, types, constants, version, cfg)
+        # File placement is not a numerical choice. Bind data and environment at build time.
+        plan.update(fingerprint=profile["fingerprint"], nodes=decisions, excluded_structural_nodes=excluded,
+                    config_digest=policy_digest(cfg))
+        plan["digest"] = digest(plan)
+        return plan
     indices = [i for i, n in enumerate(decisions) if route == "static" and n["precision"] == "int8"]
     plan = {"schema_version": 2, "fingerprint": profile["fingerprint"], "int8_mode": route, "nodes": decisions,
             "excluded_structural_nodes": excluded,

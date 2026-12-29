@@ -3,6 +3,7 @@
 
 from copy import deepcopy
 from graphlib import TopologicalSorter
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryFile
 
@@ -309,7 +310,48 @@ def _reuse_boundaries(graph, reports, prefix):
         graph.node.extend(kept)
 
 
-def convert_static_regions(model, regions, profiles, config, report=None):
+def _quantize_fragment(fragment, profiles, batches, settings, config, cache):
+    """A workspace scopes the cache to a build. Bind each fragment to its actual ordered input tensors."""
+    from .static_ppq import quantize_region
+
+    if cache is None:
+        return (*quantize_region(fragment, profiles, batches, settings), {"cache": "disabled"})
+
+    from .evaluator import tensor_fingerprint
+    from .mixed import atomic_write, write_json
+    from .policy import load_json
+    from .precision import digest
+
+    key = digest({
+        "fragment": sha256(fragment.SerializeToString(deterministic=True)).hexdigest(),
+        "profiles": profiles,
+        "calibration": config["calibration_parameters"],
+        "quantization": config.get("quantization_parameters", {}),
+        "feeds": [tensor_fingerprint(feed) for feed in batches],
+    })
+    graph_path = Path(cache) / f"{key}.onnx"
+    record_path = graph_path.with_suffix(".json")
+    if record_path.is_file():
+        error = f"EVIDENCE_MISMATCH: changed static region cache {key}"
+        try:
+            record = load_json(record_path)
+            data = graph_path.read_bytes()
+            checksum = digest([key, sha256(data).hexdigest(), record["selections"]])
+            if checksum != record["checksum"]:
+                raise ValueError(error)
+        except (KeyError, OSError, TypeError, ValueError) as exc:
+            raise ValueError(error) from exc
+        return onnx.load_model_from_string(data), record["selections"], {"cache": "hit", "cache_key": key}
+
+    quantized, choices = quantize_region(fragment, profiles, batches, settings)
+    data = quantized.SerializeToString(deterministic=True)
+    # The workspace serializes writers. The manifest is the commit marker for interrupted conversions.
+    atomic_write(graph_path, data)
+    write_json(record_path, {"checksum": digest([key, sha256(data).hexdigest(), choices]), "selections": choices})
+    return quantized, choices, {"cache": "miss", "cache_key": key}
+
+
+def convert_static_regions(model, regions, profiles, config, report=None, *, region_cache=None):
     """Return a new model with static QDQ fragments in the original source order."""
     if not regions:
         return deepcopy(model)
@@ -322,7 +364,6 @@ def convert_static_regions(model, regions, profiles, config, report=None):
     if not config.get("calibration_parameters", {}).get("input_parameters"):
         raise ValueError("MISSING_INPUTS: real calibration data required for static INT8")
 
-    from .static_ppq import quantize_region
     from .xslim_setting import XSlimSettingFactory
 
     settings = XSlimSettingFactory.from_json({
@@ -354,9 +395,9 @@ def convert_static_regions(model, regions, profiles, config, report=None):
         # Insulate arbitrary source names from the PPQ_Operation_/PPQ_Variable_ allocator.
         onnx.compose.add_prefix(fragment, "/", inplace=True)
         rules = {graph.node[i].name: profiles.get(i, {}) for i in indices}
-        quantized, choices = quantize_region(
+        quantized, choices, cache_info = _quantize_fragment(
             fragment, {"/" + name: rule for name, rule in rules.items()},
-            [{"/" + name: arr for name, arr in batch.items()} for batch in batches], settings)
+            [{"/" + name: arr for name, arr in batch.items()} for batch in batches], settings, config, region_cache)
         if (["/" + name for name in inputs] != [v.name for v in quantized.graph.input] or
                 ["/" + name for name in outputs] != [v.name for v in quantized.graph.output]):
             raise ValueError(f"Static region {number} changed its boundary")
@@ -368,6 +409,8 @@ def convert_static_regions(model, regions, profiles, config, report=None):
         weights.extend(quantized.graph.initializer)
         reports.append({"indices": indices, "inputs": inputs, "outputs": outputs,
                         "calibration_batches": len(batches), "domains": domains, "selections": choices})
+        if config.get("schema_version") == 3:
+            reports[-1].update(cache_info)
     result = deepcopy(model)
     del result.graph.node[:]
     for idx, node in enumerate(graph.node):
@@ -383,7 +426,7 @@ def convert_static_regions(model, regions, profiles, config, report=None):
     return result
 
 
-def progressive_regions(model, groups, profiles, config, report):
+def progressive_regions(model, groups, profiles, config, report, *, region_cache=None):
     """Calibrate against actual converted predecessors, including float islands and side branches."""
     mapping = {name: group for group, members in enumerate(groups) for name in members}
     # Contracted groups are a DAG. The first source node of a multi-input group
@@ -404,7 +447,7 @@ def progressive_regions(model, groups, profiles, config, report):
         current = [indices[name] for name in names]
         selected = {indices[name]: profiles[name] for name in names}
         local = {}
-        model = convert_static_regions(model, [current], selected, config, report=local)
+        model = convert_static_regions(model, [current], selected, config, report=local, region_cache=region_cache)
         region, = local["regions"]
         region["indices"] = list(names.values())
         report["regions"].append(region)

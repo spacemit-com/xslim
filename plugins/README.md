@@ -9,7 +9,7 @@ python -m pip install .
 xslim capabilities --json
 ```
 
-Check the actual engine version and v2 support in the response. Use one installation method per host, then open a new session.
+Check the actual engine version and `config_versions` (including 3 for named mixed profiles) in the response. Use one installation method per host, then open a new session.
 
 ## Project-only installation
 
