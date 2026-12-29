@@ -366,7 +366,7 @@ Rules match the original graph. IDs and unique names outrank subgraphs, which ou
 
 Use a floating standard model below 2 GB without nested graphs, local functions, sparse initializers or training graphs. Remove existing QDQ before selecting a new source, or start from the original float model. For old private domains, functions and large external models keep the legacy path. New graphs built with `xslim.make_onnx_model` default to 26. Existing v3 models keep their source opset, raised to at least 13 for INT8. `model_parameters.opset` is exact. The ORT 1.31.1 target ceiling is 26 and the IR ceiling is 13. Preview opsets require explicit, supported conversion. Omitting the target never silently downgrades. Direct legacy conversion helpers retain their default argument 24. V2 keeps its prior version logic.
 
-### Dynamic profiles in 3.1
+### Dynamic profiles in 3.0
 
 An eligible Gemm now follows `dynamic_int8` even when selected by the default. To keep a previously weight-only classifier, explicitly map that Gemm to a `weight_only_int8` profile. Keep v2 for the previous MatMul-only policy. Legacy level 3 still uses its ORT adapter. Start a new v3 workspace after upgrading so that the new coverage and activation granularity are included in the plan and build identities.
 

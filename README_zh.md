@@ -39,7 +39,7 @@
 
 v3 的标准 ONNX 动态 INT8 支持常量 B 的 MatMul 和 Gemm。激活可选[逐张量与逐 Token](doc/examples_zh.md#dynamic-token)，无需校准。
 
-3.1 要求 Python ≥3.11、ONNX ≥1.22.0 且 <1.23、ONNX Runtime ≥1.31.1 且 <1.32。仍需 Python 3.9/3.10 的用户请保留原 2.x 环境。新建图用 `xslim.make_onnx_model(graph)` 默认输出 opset 26。已有模型的版本选择和迁移规则见 [v3 配置](doc/configuration_zh.md#v3)。用 [v3 样例](samples/v3/) 可按消费边组合静态 INT8、动态 INT8、仅权重 INT8 和 FP16。
+3.0 要求 Python ≥3.11、ONNX ≥1.22.0 且 <1.23、ONNX Runtime ≥1.31.1 且 <1.32。仍需 Python 3.9/3.10 的用户请保留原 2.x 环境。新建图用 `xslim.make_onnx_model(graph)` 默认输出 opset 26。已有模型的版本选择和迁移规则见 [v3 配置](doc/configuration_zh.md#v3)。用 [v3 样例](samples/v3/) 可按消费边组合静态 INT8、动态 INT8、仅权重 INT8 和 FP16。
 
 在独立环境中从源码运行 `python -m pip install '.[torchao]'` 可启用原生 PyTorch 量化。用 `xslim torch capabilities --json` 检查可用性。该扩展使用 torch 2.8、torchvision 0.23 和 torchao 0.13.0。原生 TorchAO 与 ONNX 策略相互独立。旧配置和顶层 `xslim.XSlimQuantizer` 均不变。
 
@@ -80,7 +80,7 @@ xslim validate -i model.onnx --sample input.npy --json
 
 ## Agent 模式
 
-使用 XSlim 3.1 时，你可以在 **dsh、Codex 或 Claude Code** 中用自然语言给出精度和性能要求、目标设备与时间预算。Agent 通过共享技能 `xslim-tune` 选择量化方案，根据实测结果调整敏感层。XSlim CLI 负责转换、评测并保存复现所需的文件。
+使用 XSlim 3.0 时，你可以在 **dsh、Codex 或 Claude Code** 中用自然语言给出精度和性能要求、目标设备与时间预算。Agent 通过共享技能 `xslim-tune` 选择量化方案，根据实测结果调整敏感层。XSlim CLI 负责转换、评测并保存复现所需的文件。
 
 ### 在模型工程中启用
 

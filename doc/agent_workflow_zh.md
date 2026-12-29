@@ -1,4 +1,4 @@
-# 3.1 Agent 工作流
+# 3.0 Agent 工作流
 
 [English](agent_workflow.md) · [插件安装](../plugins/README_zh.md) · [样例](../samples/v2/)
 
@@ -6,7 +6,7 @@ Agent 选择实验和预算。XSlim 解析策略、转换模型、记录证据�
 
 ## 首次使用 Agent 模式
 
-在包含 `plugins/` 的 XSlim 3.1 源码根目录安装。将 `PROJECT` 设为已有的模型工程目录。
+在包含 `plugins/` 的 XSlim 3.0 源码根目录安装。将 `PROJECT` 设为已有的模型工程目录。
 `--host` 可选 `codex`、`dsh`、`claude` 或 `all`。宿主发现技能的条件见[安装指南](../plugins/README_zh.md)。
 
 ```bash
@@ -168,4 +168,4 @@ xslim analyze --workspace run --mode profiles --profiles compact,fp32 --max-tria
 
 要求特定设备时，建议固定 `target.architecture`（如 `riscv64`）、`target.ep_sha256` 和 `target.ort_version`。设备架构、插件或运行时不匹配时，预检会在读取验证集评测前拦截。单独填写 `device_ref` 只能标记设备，无法证明设备身份。
 
-在 3.1 中对比激活粒度时，在目标和策略两处声明[动态量化示例](examples_zh.md#dynamic-token)中的 `whole` 与 `rows`，用 `analyze --workspace run --mode profiles --profiles whole,rows` 配合 `--groups` 选择节点。两者属于同一种动态 INT8 模式。仅授权逐张量不会自动授权逐 Token。粒度和选中策略都参与缓存识别。按部署目标排序时需参考实际回退证据。
+在 3.0 中对比激活粒度时，在目标和策略两处声明[动态量化示例](examples_zh.md#dynamic-token)中的 `whole` 与 `rows`，用 `analyze --workspace run --mode profiles --profiles whole,rows` 配合 `--groups` 选择节点。两者属于同一种动态 INT8 模式。仅授权逐张量不会自动授权逐 Token。粒度和选中策略都参与缓存识别。按部署目标排序时需参考实际回退证据。

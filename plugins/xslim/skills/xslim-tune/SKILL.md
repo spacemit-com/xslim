@@ -1,6 +1,6 @@
 ---
 name: xslim-tune
-description: Use XSlim 3.1 to inspect, quantize and tune ONNX models, compare static or dynamic INT8 with FP16 and FP32, investigate accuracy loss, and verify SpacemiT EP deployments. 适用于 ONNX 混合精度量化、精度归因与板端验收。
+description: Use XSlim 3.0 to inspect, quantize and tune ONNX models, compare static or dynamic INT8 with FP16 and FP32, investigate accuracy loss, and verify SpacemiT EP deployments. 适用于 ONNX 混合精度量化、精度归因与板端验收。
 ---
 
 # Tune an ONNX model

@@ -39,7 +39,7 @@
 
 V3 supports dynamic INT8 for MatMul and Gemm with constant B. Choose [per-tensor or per-token activations](doc/examples.md#dynamic-token) without calibration.
 
-3.1 requires Python ≥3.11, ONNX ≥1.22.0 and <1.23, and ONNX Runtime ≥1.31.1 and <1.32. Keep your existing 2.x environment for Python 3.9/3.10. New graphs built with `xslim.make_onnx_model(graph)` default to opset 26. See [migration and opset selection](doc/configuration.md#v3) for existing models. The [v3 samples](samples/v3/) combine static, dynamic and weight-only INT8 with FP16 on different consumer edges.
+3.0 requires Python ≥3.11, ONNX ≥1.22.0 and <1.23, and ONNX Runtime ≥1.31.1 and <1.32. Keep your existing 2.x environment for Python 3.9/3.10. New graphs built with `xslim.make_onnx_model(graph)` default to opset 26. See [migration and opset selection](doc/configuration.md#v3) for existing models. The [v3 samples](samples/v3/) combine static, dynamic and weight-only INT8 with FP16 on different consumer edges.
 
 For native PyTorch quantization, install `python -m pip install '.[torchao]'` from source in a separate environment. Run `xslim torch capabilities --json` to check availability. The extra uses torch 2.8, torchvision 0.23 and torchao 0.13.0. The TorchAO extra is independent of ONNX policies. The legacy settings and top-level `xslim.XSlimQuantizer` remain unchanged.
 
@@ -80,7 +80,7 @@ Use `validate` directly on the source or exported ONNX model. Without a sample i
 
 ## Agent mode
 
-With XSlim 3.1, you can give **dsh, Codex or Claude Code** accuracy and performance targets, a device and a time budget. The agent uses the shared `xslim-tune` skill to choose candidates and adjust sensitive layers based on measurements. The XSlim CLI converts and evaluates models and saves the files needed for replay.
+With XSlim 3.0, you can give **dsh, Codex or Claude Code** accuracy and performance targets, a device and a time budget. The agent uses the shared `xslim-tune` skill to choose candidates and adjust sensitive layers based on measurements. The XSlim CLI converts and evaluates models and saves the files needed for replay.
 
 ### Enable the skill in a model project
 
