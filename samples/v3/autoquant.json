@@ -1,0 +1,46 @@
+{
+  "schema_version": 2,
+  "model": "model.onnx",
+  "workspace": "autoquant-run",
+  "inputs": {
+    "tuning": "data/tuning.txt",
+    "validation": "data/validation.txt",
+    "labels": "data/labels.json",
+    "format": "npy"
+  },
+  "accuracy": {
+    "kind": "task",
+    "evaluator_id": "classification.top1",
+    "metric": "top1",
+    "direction": "maximize",
+    "unit": "fraction",
+    "max_drop": 0.005,
+    "reference": "source_fp32_ort_cpu"
+  },
+  "performance": {
+    "objective": "min_p50_ms",
+    "warmup": 5,
+    "iterations": 30,
+    "repeats": 3
+  },
+  "target": {
+    "runner": "spacemit.ort_default",
+    "intra_threads": 1,
+    "inter_threads": 1,
+    "optimization_level": "all",
+    "cpu_fallback": "forbid"
+  },
+  "budget": {
+    "wall_time_s": 3600,
+    "full_conversions": 17,
+    "local_trials": 16,
+    "board_trials": 17
+  },
+  "profiles": {
+    "whole": {"mode": "dynamic_int8"},
+    "rows": {"mode": "dynamic_int8", "activation": {"granularity": "per_token"}},
+    "compact": {"mode": "weight_only_int8"}
+  },
+  "allow_mixed": true,
+  "knowledge": {"mode": "isolated"}
+}

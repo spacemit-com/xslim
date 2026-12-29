@@ -540,3 +540,21 @@ xslim validate -i encoder.onnx --sample short.npz --sample long.npz \
 ```
 
 逐个形状查看 `result.partitions`。部署要求禁止回退时再用 `--cpu-fallback forbid` 检查。若怀疑优化器影响加载，可用 `--optimization-level basic` 做对照诊断，最终仍按实际部署设置验收。任务精度和延迟请用工作区评测流程验证。
+
+## AutoQuant
+
+将[目标示例](../samples/v3/autoquant.json)复制到项目目录，准备示例中指定的模型、数据列表和标签。以下两种写法任选一种。首次使用需要新工作区。
+
+```bash
+xslim autotune --goal autoquant.json --profiles whole,rows,compact,fp32 --max-trials 8 --json
+```
+
+```python
+from xslim import onnx as xs
+
+result = xs.autotune(goal="autoquant.json", profiles=["whole", "rows", "compact", "fp32"], max_trials=8)
+if result.get("selected"):
+    print(result["model"], result["pareto"])
+else:
+    print(result["state"], result.get("stop_reason"))
+```

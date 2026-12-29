@@ -505,3 +505,7 @@ SNR = 量化误差的能量 / 原始信号的能量。**SNR 越高，该 Tensor 
 独立的 [ONNX 入口](frontends_zh.md) 可在 V3 静态转换后用最多 16 个校准批次自动生成报告。独立诊断可运行 `xslim analyze -i model.onnx -q q.onnx --report q.report.json --sample tuning.npy -o layers.md --json`。比较 MSE、余弦相似度、信噪比或范围直方图前，检查省略项、样本数和零参考情形。调整策略后用独立数据复测任务指标，并记录优化级别、执行提供程序和 CPU 回退。
 
 逐 Tensor 的 DynamicQuantizeLinear 要求激活的正负跨度可以用 FP32 表示。正负极值都有限但结果出现非有限数时，可在 `granularity=per_tensor` 下尝试 `activation.safe_range=true`。额外缩放可能改变融合，需要复测精度和延迟。在 x86-64 上使用 `xslim validate --x64-quant-precision` 显式请求 ORT 精度选项。保留关闭该选项的对照，并验证共享权重和部署会话兼容性。
+
+### AutoQuant
+
+[自动搜索](agent_workflow_zh.md#autoquant)使用调优集判断候选是否过关。任务指标采用相对 FP32 的下降量，数值指标采用最差 NMSE 并逐输出检查阈值。声明精度上限时注意样本分辨率，例如 64 张图的 Top-1 错一张就差 1.5625 个百分点。比较不同策略时固定数据和计时参数，独立验证集只用于验收。没有任务标签时需注明业务精度未验证。

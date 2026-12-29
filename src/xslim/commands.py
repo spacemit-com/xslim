@@ -27,7 +27,7 @@ def capabilities():
         "runtime": {"python": platform.python_version(), "onnx": onnx.__version__,
                     "onnxruntime": ort.__version__, "architecture": platform.machine(),
                     "available_providers": ort.get_available_providers()},
-        "commands": ["capabilities", "torch capabilities", "inspect", "plan", "quantize", "validate", "optimize", "migrate", "repack",
+        "commands": ["capabilities", "torch capabilities", "inspect", "plan", "quantize", "autotune", "validate", "optimize", "migrate", "repack",
                      "analyze", "search-local", "recipe", "knowledge"],
         "config_versions": [1, 2, 3],
         "workspace_versions": [{"goal": 1, "policy": 2, "patch": 1}, {"goal": 2, "policy": 3, "patch": 2}],
@@ -43,7 +43,7 @@ def capabilities():
                "domain_policy": ["standard", "preserve"],
                "analysis": ["sensitivity", "profiles", "graphwise"]},
         "recipe_capabilities": ["fp16", "local_replay"],
-        "workspace_commands": ["prepare", "plan", "quantize", "resume", "status", "compare", "evaluate",
+        "workspace_commands": ["autotune", "prepare", "plan", "quantize", "resume", "status", "compare", "evaluate",
                                "benchmark", "analyze", "search-local", "finalize", "export", "replay", "verify"],
         "routes": ["static", "dynamic", "none"],
         "fp16": sorted(HALF_OPS),
@@ -64,6 +64,24 @@ def execute(argv):
         from .knowledge.cli import run
         return run(argv)
     parser = Parser(prog=f"xslim {command}", allow_abbrev=False)
+    if command == "autotune":
+        from .autoquant import autotune
+        source = parser.add_mutually_exclusive_group(required=True)
+        source.add_argument("--goal", type=Path, help="Goal v2 for a new workspace")
+        source.add_argument("--workspace", type=Path, help="Existing workspace with an optional current v3 plan")
+        parser.add_argument("-c", "--config", type=Path, help="Optional v3 seed policy")
+        parser.add_argument("--profiles", help="Comma-separated profile names to try in addition to the seed")
+        parser.add_argument("--groups", help="Comma-separated group IDs to search")
+        parser.add_argument("--max-trials", type=int, default=12, help="Total proposals including seed and cached trials")
+        parser.add_argument("--max-model-bytes", type=int)
+        parser.add_argument("--ep-lib", help="Measure on SpacemiT EP. Omit for CPU diagnostics")
+        parser.add_argument("--finalize", action="store_true", help="Seal and verify one winner using --ep-lib")
+        parser.add_argument("-o", "--output", help="New delivery directory after successful --finalize")
+        args = parser.parse_args(rest)
+        for field in ("profiles", "groups"):
+            if getattr(args, field) is not None:
+                setattr(args, field, [v.strip() for v in getattr(args, field).split(",")])
+        return autotune(**vars(args))
     if command == "torch":
         parser.add_argument("action", choices=["capabilities"])
         parser.parse_args(rest)

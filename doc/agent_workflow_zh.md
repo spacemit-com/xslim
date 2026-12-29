@@ -173,3 +173,29 @@ xslim analyze --workspace run --mode profiles --profiles compact,fp32 --max-tria
 ### 迁移项目
 
 [迁移命令](frontends_zh.md) 分别转换策略和目标。新建工作区重新规划和验收。`profiles` 搜索保留失败试验及其原因，未通过阈值或零参考导致 NMSE 不可比较的候选不参与排名。工作区只保存能在内存中处理的单文件模型。
+
+<a id="autoquant"></a>
+## AutoQuant 自动混合精度搜索
+
+将[目标示例](../samples/v3/autoquant.json)复制到模型目录，按实际模型和数据修改。输入列表中每行是相对列表文件的路径。分类标签是以样本文件名为键、类别整数为值的 JSON 对象。请分别准备调优集和独立验证集。`max_drop=0.005` 表示允许 Top-1 下降 0.5 个百分点。
+
+```bash
+xslim autotune --goal autoquant.json --profiles whole,rows,compact,fp32 --max-trials 8 --json
+xslim autotune --workspace autoquant-run --profiles whole,rows,compact,fp32 --max-trials 12 --json
+```
+
+第一条命令建立工作区。第二条按相同配置恢复，最多累计评估 12 项，包含初始方案、失败项和已完成项。程序按原顺序重放反馈并校验候选产物。更换搜索范围、大小上限、后端或构建环境时，旧测量不会参与新排名。工作区预算跨搜索累计。已封存的工作区不能继续搜索。
+
+新工作区默认从 FP32 开始。也可给出 `-c policy.json` 使用 V3 初始策略，或在已有工作区使用当前计划。搜索先比较全局方案，再按可编辑节点的拓扑顺序二分，依据实测结果累计调整，最后对单组精调。即使浮点方案暂时最快，也会在预算内尝试低精度组合。锁定组、组内允许列表和目标授权始终生效。`allow_mixed=false` 允许同一种动态 INT8 的不同粒度共存，限制静态、动态和仅权重三种算法之间的混用。搜索为启发式，结果只代表已经尝试的方案。
+
+`autotune.json` 中的 `trials` 记录相对初始计划的修改、精度分布、体积和测量结果或失败原因。先检查模型体积和调优集精度，再对过关模型实测各形状延迟。失败、逾期或 NMSE 不可比的候选不能入选。`pareto` 保留在精度、P50、模型字节数三个维度上未被支配的候选。`best_accuracy` 和 `best_latency` 分别优先精度和速度。`best_balanced` 将前沿上三个维度各自按极差归一化，最小化与各维最优值的最大距离。`selected` 使用 `best_latency`。这些字段给出候选摘要 ID，模型位于 `candidates/<ID>/model.onnx`。多个目标可能选中同一模型。
+
+未提供 `--ep-lib` 时测量 CPU，结果只用于筛选。`searched` 表示存在可行候选。`infeasible` 表示已试方案没有通过约束。检查 `stop_reason`、`used` 和失败记录。时间预算在各阶段之间检查，单次转换或运行可能超时，超时结果不计入排名。
+
+在目标设备上可用以下命令一次完成设备搜索、封存验收和导出。请给新实验使用独立的工作区，按实际设备固定目标身份。示例中的严格回退策略会淘汰需要 CPU 执行的候选。
+
+```bash
+xslim autotune --goal autoquant.json --ep-lib ./libonnxruntime_ep_spacemit.so --finalize -o delivery --json
+```
+
+分步操作时先用 `--ep-lib` 搜索，随后运行 `xslim finalize --workspace autoquant-run --candidate <selected> --ep-lib ...`。**当前计划仍指向初始方案，必须显式指定选定的 ID。** 只有 `finalize` 才用验证集计算验收指标。工作区准备和恢复会读取数据以核对指纹与集合重叠。验收失败后不再用同一验证集挑选下一名。只有 `delivered` 状态可以导出。

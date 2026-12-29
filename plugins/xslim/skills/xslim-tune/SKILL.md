@@ -14,6 +14,10 @@ Use the installed XSlim engine from the user's environment. Work in a fresh loca
 3. Fix the task metric, direction, units, baseline, thresholds, time/trial budgets, target package, thread count, representative input shapes and CPU fallback policy before comparison. Keep calibration, tuning and final validation separate. With real inputs but no labels, offer per-output FP32 agreement and state **业务精度未验证**. If task accuracy is mandatory, keep that gate pending. Synthetic inputs can only check execution.
 4. Use the selected knowledge scope before retrieval. The environment variable `XSLIM_KNOWLEDGE_MODE` accepts `shared_local`, `project` or `isolated`. In project mode supply `--project` with the project root to knowledge commands. Never send models, inputs, activations, private evidence or drafts outside the authorized environment.
 
+## Run automatic search
+
+When capabilities include `autotune`, use `xslim autotune --goal goal.json -c policy.json --max-trials 8 --json` with a fresh goal 2 workspace and a v3 policy. For an existing workspace use `--workspace RUN` instead of `--goal`. Keep the profile list and group scope fixed to resume. The trial cap is cumulative. Inspect the Pareto set, failed trials, per-shape results and budgets. Without `--ep-lib` these are local diagnostics. The active plan stays on the seed. Pass the exact selected digest to `finalize --candidate` only once target evidence warrants acceptance. Never feed validation results back into search.
+
 ## Compare legal starting points
 
 - Start new ONNX projects with policy 3 and goal 2. Use `xslim migrate -c old.json -o policy.json` for a compatible translation. Use `--mode upgrade` only when broader operator coverage is intended and remeasure the result. Migrate goal 1 with `xslim migrate --goal old-goal.json --policy policy-v2.json -o goal.json` into a fresh workspace. Whole-model backends and disk-backed models use standalone conversion.

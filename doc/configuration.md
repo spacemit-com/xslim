@@ -387,3 +387,20 @@ Standalone `plan` and `quantize` accept the same optional `--opset N` for v2/v3.
 | `--cpu-fallback` | `report` (default) records CPU events alongside EP execution. `forbid` requires an EP library and rejects CPU execution. |
 
 The command checks ONNX and opens an ORT session, then executes every supplied case and checks tensor outputs. `model_sha256` covers only the ONNX file. If `external_data` is true, track those weights separately. No sample gives `inference: not_run`. EP profiles use one case per shape. `task_accuracy` and `runtime_precision` remain unverified. The JSON envelope uses exit 2 for invalid arguments, ONNX or samples, 3 for missing EP inputs, and 5 for session, inference or provider failures. Inspect the first error code to locate the failing stage.
+
+## AutoQuant options
+
+`xslim autotune` requires exactly one of `--goal FILE` (new goal 2 workspace) or `--workspace DIR` (existing workspace). The goal must include `performance.warmup`, `iterations` and `repeats`. Use `performance.constraints.max_p50_ms` or `max_p95_ms` to cap latency per shape. See [search and acceptance](agent_workflow.md#autoquant).
+
+| Option | Meaning |
+|---|---|
+| `-c FILE` | Optional v3 seed. Defaults to the current plan or FP32 with the authorized profiles. The seed itself is always tried. |
+| `--profiles LIST` | Comma-separated alternatives. Defaults to the seed's named profiles, FP32 and FP16. Only profiles defined by the seed and authorized by the goal can be applied. |
+| `--groups LIST` | Comma-separated group IDs from the plan. Default is all editable groups. |
+| `--max-trials N` | Positive cumulative cap, default 12. Workspace budget limits still apply. |
+| `--max-model-bytes N` | Optional positive upper bound on the serialized ONNX artifact. |
+| `--ep-lib FILE` | Use the specified EP for tuning and timing. Otherwise use CPU diagnostics. |
+| `--finalize` | Requires the EP. Freeze the lowest-P50 eligible candidate and run independent acceptance. |
+| `-o DIR` | With `--finalize` only. Export a successful delivery to a new directory outside the workspace. |
+
+An automatically generated static seed uses `inputs.calibration`, CPU minmax, batch 1, at most 128 calibration steps and `finetune_level=0`. Use preprocessed NPY or named NPZ for multiple inputs. Supply an explicit policy to customize calibration. Each uncached conversion consumes one full conversion. Each attempted accuracy and timing pair consumes one local or device trial, even if accuracy fails before timing. Reserve one full conversion and one device trial for finalization. `autotune.json` is reserved for the workspace report.

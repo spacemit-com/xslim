@@ -120,6 +120,10 @@ See [workspaces, acceptance and delivery](doc/agent_workflow.md) and [recipes an
 
 ## Quick Start
 
+### AutoQuant mixed-precision search
+
+Prepare a [goal](samples/v3/autoquant.json), floating model and independent data splits. Run `xslim autotune --goal autoquant.json --json` to compare candidates on tuning accuracy, measured latency and model size. See [resume and target acceptance](doc/agent_workflow.md#autoquant).
+
 ### Python API
 
 See [frontends and migration](doc/frontends.md). Use `xslim.onnx` for floating ONNX models. For native PyTorch, import `XSlimQuantizer`, `prepare`, `convert` and `export_onnx` from `xslim.torch`.

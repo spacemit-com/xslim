@@ -430,19 +430,28 @@ def evaluate_pair(source_path, candidate_path, goal, split="tuning", *, ep_lib=N
     return report
 
 
-def measure(candidate_path, goal, *, ep_lib=None):
-    """Warm up each shape and report the median of repeated uninstrumented ORT measurements."""
-    config = goal["performance"]
+def performance_contract(goal):
+    config = goal.get("performance")
+    if not isinstance(config, dict) or not {"warmup", "iterations", "repeats"} <= config.keys():
+        raise ValueError("MISSING_INPUTS: performance requires warmup, iterations and repeats")
     if config.get("scope", "inference") != "inference" or _integer(config.get("concurrency", 1), "concurrency") != 1:
         raise ValueError("Only single-request inference measurement is supported")
     if config.get("objective", "min_p50_ms") != "min_p50_ms":
         raise ValueError("Unsupported performance objective")
     limits = config.get("constraints", {})
-    if set(limits) - {"max_p50_ms", "max_p95_ms"}:
+    if not isinstance(limits, dict) or set(limits) - {"max_p50_ms", "max_p95_ms"}:
         raise ValueError("Unsupported performance constraints")
     warmup = _integer(config["warmup"], "warmup", 0)
     iterations = _integer(config["iterations"], "iterations")
     repeats = _integer(config["repeats"], "repeats")
+    for key in limits:
+        _threshold(limits, key)
+    return warmup, iterations, repeats, limits
+
+
+def measure(candidate_path, goal, *, ep_lib=None):
+    """Warm up each shape and report the median of repeated uninstrumented ORT measurements."""
+    warmup, iterations, repeats, limits = performance_contract(goal)
     paths = _paths(goal, "tuning")
     runner, names, buckets, report = _runner(candidate_path, goal, ep_lib, paths)
     results = []
@@ -462,7 +471,7 @@ def measure(candidate_path, goal, *, ep_lib=None):
             rounds.append({"p50_ms": float(p50), "p95_ms": float(p95)})
         results.append({"shape": dict(shape), "rounds": rounds, "cases": min(iterations, len(files)),
                         **{k: float(np.median([r[k] for r in rounds])) for k in ("p50_ms", "p95_ms")}})
-    satisfied = all(row[k[4:]] <= _threshold(limits, k) for k in limits for row in results)
+    satisfied = all(row[k[4:]] <= limits[k] for k in limits for row in results)
     return {**report, "sample_count": sum(r["cases"] for r in results), "buckets": results,
             "p50_ms": float(np.mean([r["p50_ms"] for r in results])),
             "p95_ms": max(r["p95_ms"] for r in results),

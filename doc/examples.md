@@ -540,3 +540,21 @@ xslim validate -i encoder.onnx --sample short.npz --sample long.npz \
 ```
 
 Review `result.partitions` for each shape and repeat with `--cpu-fallback forbid` if CPU fallback is unacceptable. When an optimization affects loading, compare with `--optimization-level basic` for diagnosis, then validate with the actual deployment settings. Use the workspace evaluator for task accuracy and latency.
+
+## AutoQuant
+
+Copy the [example goal](../samples/v3/autoquant.json) into your project. Provide the model, lists and labels it names. Choose either command or Python for the initial search, which requires a new workspace.
+
+```bash
+xslim autotune --goal autoquant.json --profiles whole,rows,compact,fp32 --max-trials 8 --json
+```
+
+```python
+from xslim import onnx as xs
+
+result = xs.autotune(goal="autoquant.json", profiles=["whole", "rows", "compact", "fp32"], max_trials=8)
+if result.get("selected"):
+    print(result["model"], result["pareto"])
+else:
+    print(result["state"], result.get("stop_reason"))
+```

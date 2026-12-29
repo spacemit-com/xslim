@@ -120,6 +120,10 @@ xslim replay --manifest delivery/manifest.json -i model.onnx -o rebuilt.onnx --j
 
 ## 快速开始
 
+### AutoQuant 自动混合精度搜索
+
+准备[目标文件](samples/v3/autoquant.json)、浮点模型和独立数据集，运行 `xslim autotune --goal autoquant.json --json`。按调优集精度、实测延迟和模型大小比较候选。[查看续跑及设备验收](doc/agent_workflow_zh.md#autoquant)。
+
 ### Python API
 
 从[两套公开入口与迁移指南](doc/frontends_zh.md)选择流程。已有浮点 ONNX 用 `xslim.onnx`。原生 PyTorch 用 `xslim.torch` 的 `XSlimQuantizer`、`prepare`、`convert` 和 `export_onnx`。

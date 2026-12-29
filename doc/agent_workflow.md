@@ -172,3 +172,29 @@ To compare activation granularity in 3.0, declare both `whole` and `rows` from t
 ### Migrate a project
 
 [Migrate](frontends.md) the policy and goal separately. Create a fresh workspace and repeat planning and acceptance. Profile trials retain failed measurements and reasons. Ranking excludes failed candidates and incomparable NMSE for zero references. Workspaces store single-file models that fit in memory.
+
+<a id="autoquant"></a>
+## AutoQuant mixed-precision search
+
+Copy the [example goal](../samples/v3/autoquant.json) next to your model and adjust paths and limits. Use one path per line, relative to the list file. Classification labels are a JSON object mapping sample filenames to integer classes. Use separate tuning and validation sets. `max_drop=0.005` allows a drop of 0.5 percentage points in Top-1.
+
+```bash
+xslim autotune --goal autoquant.json --profiles whole,rows,compact,fp32 --max-trials 8 --json
+xslim autotune --workspace autoquant-run --profiles whole,rows,compact,fp32 --max-trials 12 --json
+```
+
+The first command creates a workspace. The second resumes the same search up to a cumulative 12 trials including the seed, failures and completed trials. XSlim replays feedback in order and checks candidate artifacts. Changing the search scope, size cap, backend or build environment separates earlier measurements from the new ranking. Budgets are shared across searches. Sealed workspaces cannot resume tuning.
+
+A fresh workspace starts from FP32 by default. Use `-c policy.json` for a v3 seed or use the current plan in an existing workspace. The search compares global alternatives, bisects editable groups in topological order, accumulates changes using measured feedback and refines individual groups. It can try combinations of compressed profiles even if the floating control is fastest. Locks, allowed lists and goal permissions always apply. `allow_mixed=false` permits different granularities of dynamic INT8 together but prevents combining static, dynamic and weight-only algorithms. The heuristic can only recommend candidates it has tried.
+
+In `autotune.json`, `trials` lists seed-relative overrides, precision counts, bytes, measurements or failure reasons. The engine screens size and tuning accuracy before benchmarking each shape. Failed, late and incomparable NMSE trials are excluded. `pareto` contains candidates that are nondominated on accuracy, P50 and model bytes. `best_accuracy` and `best_latency` prioritize accuracy and speed respectively. `best_balanced` minimizes the largest distance from the best value on each dimension after normalizing by that dimension's range on the frontier. `selected` uses `best_latency`. These fields are candidate IDs. Find each model under `candidates/<ID>/model.onnx`. Different objectives may select the same model.
+
+Without `--ep-lib` the search uses CPU measurements for screening. `searched` means a feasible candidate was found. `infeasible` means none of the evaluated options met the constraints. Check `stop_reason`, `used` and failure records. Time is checked between stages. A conversion or measurement may overrun, in which case the late trial cannot win.
+
+On the target device, the following command searches, seals one winner, verifies it and exports a delivery. Use a fresh workspace for a new experiment and pin target identity. The example forbids CPU fallback, so candidates requiring it cannot qualify.
+
+```bash
+xslim autotune --goal autoquant.json --ep-lib ./libonnxruntime_ep_spacemit.so --finalize -o delivery --json
+```
+
+For separate steps, search with `--ep-lib` then run `xslim finalize --workspace autoquant-run --candidate <selected> --ep-lib ...`. **The current plan stays on the seed. Pass the selected ID explicitly.** Only finalization scores the holdout. Preparation and resume read the data for fingerprint and overlap checks. A failed acceptance never promotes the next candidate on the same holdout. Only `delivered` allows export.
