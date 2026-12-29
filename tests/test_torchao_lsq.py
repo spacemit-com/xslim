@@ -1,16 +1,13 @@
 """Check the signed PTQ scale contract independently from the training loop."""
 
-import importlib.util
 import math
 import unittest
 
 import torch
 
-HAS_TORCHAO = importlib.util.find_spec("torchao") is not None
-if HAS_TORCHAO:
-    from torchao.quantization.pt2e.observer import HistogramObserver, PerChannelMinMaxObserver
+from torchao.quantization.pt2e.observer import HistogramObserver, PerChannelMinMaxObserver
 
-    from xslim.torch.pt2e.lsq import ScaleFakeQuantize
+from xslim.torch.pt2e.lsq import ScaleFakeQuantize
 
 
 def _activation_observer():
@@ -25,7 +22,6 @@ def _weight_observer():
     return observer
 
 
-@unittest.skipUnless(HAS_TORCHAO, "requires the torchao extra")
 class TestScaleFakeQuantize(unittest.TestCase):
     def test_activation_signed_zero_point_clipping_rounding_and_ste(self):
         # A negative, odd zero point distinguishes round(x/s) + z from

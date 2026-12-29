@@ -1,6 +1,5 @@
 """End-to-end PTQ observer handoff, LSQ export and invalid state transitions."""
 
-import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,16 +9,14 @@ import onnx
 import torch
 from torch import nn
 
-if importlib.util.find_spec("torchao"):
-    from torchao.quantization.pt2e import FakeQuantizeBase, ObserverBase
-    from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e, prepare_qat_pt2e
+from torchao.quantization.pt2e import FakeQuantizeBase, ObserverBase
+from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e, prepare_qat_pt2e
 
-    from xslim.torch import prepare
-    from xslim.torch.pt2e import XSlimQuantizer
-    from xslim.torch.pt2e.lsq import ScaleFakeQuantize
+from xslim.torch import prepare
+from xslim.torch.pt2e import XSlimQuantizer
+from xslim.torch.pt2e.lsq import ScaleFakeQuantize
 
 
-@unittest.skipUnless(importlib.util.find_spec("torchao"), "requires the torchao extra")
 class TestPTQInit(unittest.TestCase):
     def setUp(self):
         self.addCleanup(torch.compiler.reset)
@@ -74,7 +71,6 @@ class TestPTQInit(unittest.TestCase):
         self.assertIs(graph.get_submodule(first), graph.get_submodule(last))
         self.assertEqual(sum(isinstance(m, ScaleFakeQuantize) for m in graph.modules()), 2)
 
-    @unittest.skipUnless(importlib.util.find_spec("onnxscript"), "requires onnxscript")
     def test_frozen_and_learned_scales_survive_conversion(self):
         import copy
 

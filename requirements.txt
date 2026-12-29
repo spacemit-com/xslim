@@ -1,7 +1,11 @@
 numpy>=2.0.0
 protobuf>=4.25.8
-torch>=2.0.0
-torchvision
+# PPQ imports torch.utils.cpp_extension. Torch 2.8 only declares setuptools on Python >=3.12.
+setuptools>=77; python_version < "3.12"
+torch==2.8.*
+torchvision==0.23.*
+torchao==0.13.0
+onnxscript==0.7.2
 tqdm
 pandas
 opencv-python

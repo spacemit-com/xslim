@@ -66,7 +66,7 @@ python samples/v2/prepare_coco.py --images "$IMAGES" --annotations "$ANNOTATIONS
 
 ## TorchAO
 
-从仓库根目录安装 `python -m pip install ".[torchao]"`。为每个模型提供对应的本地 torchvision 权重。清单每行是图片路径、空格、从 0 开始的 ImageNet 类别，路径相对于清单。校准不使用标签。传入独立的 `--train train.txt` 启用一轮 QAT，省略该选项得到 PTQ。示例禁用随机深度和 Dropout，冻结 BN，按各权重的官方预处理导出单张推理的 ONNX（W8 用 opset 18，W4 用 21）。输出路径必须未占用。
+从仓库根目录安装 `python -m pip install .`。为每个模型提供对应的本地 torchvision 权重。清单每行是图片路径、空格、从 0 开始的 ImageNet 类别，路径相对于清单。校准不使用标签。传入独立的 `--train train.txt` 启用一轮 QAT，省略该选项得到 PTQ。示例禁用随机深度和 Dropout，冻结 BN，按各权重的官方预处理导出单张推理的 ONNX（W8 用 opset 18，W4 用 21）。输出路径必须未占用。
 
 ```bash
 python samples/torchao_int8.py --model resnet50 --weights resnet50-11ad3fa6.pth --calibration calib.txt --output r50.onnx

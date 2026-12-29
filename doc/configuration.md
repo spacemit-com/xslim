@@ -327,7 +327,7 @@ Conversion rejects opset changes that alter FunctionProto definitions before wri
 
 ## Native Torch capabilities
 
-`xslim torch capabilities --json` checks whether the current Python environment can load the optional frontend and construct both quantizers. Read `result.available`, `versions`, `workflows` and `operators`. Without a compatible TorchAO installation the query succeeds with `available: false`, `reason` and `install`. It does not establish model export, target execution or acceleration. The optional probe is separate from `xslim capabilities`. Use the [Python API](examples.md#torchao) for Torch models independently of ONNX JSON policies.
+`xslim torch capabilities --json` checks whether the current Python environment can load the default TorchAO frontend and construct both quantizers. Read `result.available`, `versions`, `workflows` and `operators`. If required TorchAO dependencies are missing or incompatible the query succeeds with `available: false`, `reason` and `install`. It does not establish model export, target execution or acceleration. The TorchAO probe is separate from `xslim capabilities`. Use the [Python API](examples.md#torchao) for Torch models independently of ONNX JSON policies.
 
 ### Torch QAT parameters
 
@@ -374,7 +374,7 @@ Gemm applies `transA` before computing activation ranges and folds `transB` into
 
 ## Installed CLI and deployment validation
 
-`xslim --version` and `xslim.__version__` use the same release identifier. `xslim capabilities --json` includes `result.runtime` (Python, architecture, ONNX, ORT and available providers). Providers shown before registering a plugin do not establish device support. Use `xslim torch capabilities --json` for the optional frontend. `available` checks PT2E preparation and `onnx_export_available` also checks the exporter dependency. A successful probe does not guarantee conversion of every model.
+`xslim --version` and `xslim.__version__` use the same release identifier. `xslim capabilities --json` includes `result.runtime` (Python, architecture, ONNX, ORT and available providers). Providers shown before registering a plugin do not establish device support. Use `xslim torch capabilities --json` for the native frontend. `available` checks PT2E preparation and `onnx_export_available` also checks the exporter dependency. A successful probe does not guarantee conversion of every model.
 
 Standalone `plan` and `quantize` accept the same optional `--opset N` for v2/v3. It overrides `model_parameters.opset` for this call. Paths in a configuration file remain relative to that file. The versioned conversion rejects an output, plan or report that aliases the source configuration, graph or referenced initializer file.
 

@@ -10,15 +10,16 @@ Defines how to verify a change before it is reported as done. Use it from
 
 ## 1. Environment
 
-- Python `>=3.11` (`pyproject.toml`). CI tests 3.11 and 3.12, with a separate TorchAO job.
+- Python `>=3.11` (`pyproject.toml`). CI tests the default installation, including TorchAO, on 3.11 and 3.12.
 - Editable install for development:
 
 ```bash
 python -m pip install -e .
 ```
 
-Dependencies come from `requirements.txt`. CI installs CPU-only torch first and
-then the rest without reinstalling torch; match that if torch resolution fails.
+Dependencies come from `requirements.txt`. CI first installs the pinned torch and
+torchvision CPU builds from the PyTorch index, then installs XSlim with its default
+dependencies. Verify both PT2E and ONNX export using `xslim torch capabilities --json`.
 
 Do not add a dependency for a test or a helper when the standard library or an
 existing dependency already covers it.

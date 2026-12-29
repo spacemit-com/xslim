@@ -1,4 +1,4 @@
-"""Optional native PyTorch integration. The ONNX frontend does not depend on TorchAO."""
+"""Native PyTorch integration. ONNX commands keep TorchAO imports lazy."""
 
 
 def prepare(model, example_inputs, *, quantizer, freeze_bn=False, dynamic_shapes=None):
@@ -16,11 +16,11 @@ def prepare(model, example_inputs, *, quantizer, freeze_bn=False, dynamic_shapes
 
 
 def capabilities():
-    """Probe the optional frontend only on request. No model or device is tested."""
+    """Probe the native frontend only on request. No model or device is tested."""
     from importlib.metadata import PackageNotFoundError, version
 
     versions = {}
-    for package in ("torch", "torchao", "onnxscript"):
+    for package in ("torch", "torchvision", "torchao", "onnxscript"):
         try:
             versions[package] = version(package)
         except PackageNotFoundError:
@@ -41,13 +41,13 @@ def capabilities():
             XSlimQuantizer(weight_bits=4, activation_bits=bits)
             XSlimQuantizer(weight_bits=4, activation_bits=bits, is_qat=True, qparam_init="ptq")
     except (ImportError, AttributeError, OSError, RuntimeError) as exc:
-        result.update(reason=str(exc), install="xslim[torchao]")
+        result.update(reason=str(exc), install="xslim")
         return result
     # Preparing and training PT2E graphs does not require the Dynamo exporter.
     try:
         import onnxscript
     except (ImportError, AttributeError, OSError, RuntimeError) as exc:
-        result.update(onnx_export_reason=str(exc), install="xslim[torchao]")
+        result.update(onnx_export_reason=str(exc), install="xslim")
     else:
         result["onnx_export_available"] = True
     result.update(

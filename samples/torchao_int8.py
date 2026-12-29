@@ -1,4 +1,4 @@
-"""Export a pretrained torchvision classifier with XSlim's optional TorchAO frontend."""
+"""Export a pretrained torchvision classifier with XSlim's TorchAO frontend."""
 
 import argparse
 from pathlib import Path

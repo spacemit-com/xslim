@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xslim"
-description = "Offline ONNX mixed-precision quantization and optional PyTorch PT2E training and export."
+description = "Offline ONNX mixed-precision quantization and PyTorch PT2E training and export."
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -27,12 +27,8 @@ dynamic = ["version", "dependencies"]
 
 [project.optional-dependencies]
 coco = ["pycocotools>=2.0.7"]
-torchao = [
-    "torch==2.8.*",
-    "torchvision==0.23.*",
-    "torchao==0.13.0",
-    "onnxscript==0.7.2",
-]
+# Preserve existing xslim[torchao] install commands. The dependencies are now required.
+torchao = []
 
 [project.urls]
 Homepage = "https://github.com/spacemit-com/xslim"

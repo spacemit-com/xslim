@@ -1,24 +1,20 @@
-"""Edge-level and conversion contracts for the optional native Torch quantizer."""
+"""Edge-level and conversion contracts for the native Torch quantizer."""
 
-import importlib.util
 import unittest
 
 import torch
 from torch import nn
 
-HAS_TORCHAO = importlib.util.find_spec("torchao") is not None
-if HAS_TORCHAO:
-    from torchao.quantization.pt2e import FakeQuantizeBase, move_exported_model_to_eval
-    from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e, prepare_pt2e, prepare_qat_pt2e
+from torchao.quantization.pt2e import FakeQuantizeBase, move_exported_model_to_eval
+from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e, prepare_pt2e, prepare_qat_pt2e
 
-    from xslim.torch.pt2e import XSlimQuantizer
+from xslim.torch.pt2e import XSlimQuantizer
 
 
 def _capture(model, *inputs):
     return torch.export.export(model, inputs, strict=True).module()
 
 
-@unittest.skipUnless(HAS_TORCHAO, "requires the torchao extra")
 class TestXSlimQuantizer(unittest.TestCase):
     def setUp(self):
         # Strict exports of unrelated toy modules share Dynamo's wrapper cache.

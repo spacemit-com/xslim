@@ -7,7 +7,7 @@ XSlim 面向 SpacemiT 硬件，支持对浮点 ONNX 模型做训练后量化。�
 ## 从这里开始
 
 - [部署前检查](examples_zh.md#validate)验证 ONNX 加载、输入输出和 SpacemiT EP 回退。
-- [原生 PyTorch INT8 / INT4 PTQ 和 QAT](examples_zh.md#torchao) 使用可选 TorchAO 接口。
+- [原生 PyTorch INT8 / INT4 PTQ 和 QAT](examples_zh.md#torchao) 使用默认安装的 TorchAO 接口。
 - [安装与快速开始](../README_zh.md)介绍基础转换、版本与兼容性。已有 2.1.x 配置仍可直接使用。
 - [3.0 Agent 工作流](agent_workflow_zh.md)从第一次会话讲到数据准备、工作区、板端验收、独立复现和故障排查。
 

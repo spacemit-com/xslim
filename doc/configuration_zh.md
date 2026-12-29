@@ -327,7 +327,7 @@ XSlim 2.1.0 扩展了分析与校准阶段使用的 ONNX 执行器和量化 sock
 
 ## 原生 Torch 能力查询
 
-`xslim torch capabilities --json` 仅检查当前解释器能否加载可选前端并构造 PTQ 和 QAT 标注器。查看 `result.available`、`versions`、`workflows` 和 `operators`。未安装兼容的 TorchAO 时，查询仍成功，`available` 为 false，并返回 `reason` 和 `install`。此结果不能证明某个模型可导出、可在目标板执行或获得加速。该探测独立于 `xslim capabilities`。Torch 量化从 [Python API](examples_zh.md#torchao) 进入，不经 ONNX JSON 策略。
+`xslim torch capabilities --json` 仅检查当前解释器能否加载默认安装的 TorchAO 前端并构造 PTQ 和 QAT 标注器。查看 `result.available`、`versions`、`workflows` 和 `operators`。必需的 TorchAO 依赖缺失或不兼容时，查询仍成功，`available` 为 false，并返回 `reason` 和 `install`。此结果不能证明某个模型可导出、可在目标板执行或获得加速。该探测独立于 `xslim capabilities`。Torch 量化从 [Python API](examples_zh.md#torchao) 进入，不经 ONNX JSON 策略。
 
 ### Torch QAT 参数
 
@@ -374,7 +374,7 @@ Gemm 先执行 `transA` 再统计激活，`transB` 离线并入权重布局，�
 
 ## 安装检查与部署验证
 
-`xslim --version` 与 `xslim.__version__` 使用同一版本号。`xslim capabilities --json` 的 `result.runtime` 列出 Python、架构、ONNX、ORT 和可用执行提供者。插件注册前的列表无法证明目标设备可用。可选前端用 `xslim torch capabilities --json` 检查。`available` 表示 PT2E 准备能力，`onnx_export_available` 还会检查导出依赖。探测通过不保证每个模型都能转换。
+`xslim --version` 与 `xslim.__version__` 使用同一版本号。`xslim capabilities --json` 的 `result.runtime` 列出 Python、架构、ONNX、ORT 和可用执行提供者。插件注册前的列表无法证明目标设备可用。原生前端用 `xslim torch capabilities --json` 检查。`available` 表示 PT2E 准备能力，`onnx_export_available` 还会检查导出依赖。探测通过不保证每个模型都能转换。
 
 独立的 `plan` 和 `quantize` 对 v2/v3 支持相同的 `--opset N` 参数，单次覆盖 `model_parameters.opset`。配置中的相对路径仍以配置文件所在目录为准。版本化转换会阻止输出模型、计划和报告覆盖输入配置、原图及其引用的初始化器文件。
 

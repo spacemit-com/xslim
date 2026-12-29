@@ -1,24 +1,21 @@
 """PT2E signed 4-bit code ranges in INT8 carrier tensors."""
 
 import copy
-import importlib.util
 import math
 import unittest
 
 import torch
 from torch import nn
 
-if importlib.util.find_spec("torchao"):
-    from torchao.quantization.pt2e import ObserverBase
-    from torchao.quantization.pt2e.observer import HistogramObserver, PerChannelMinMaxObserver
-    from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e
+from torchao.quantization.pt2e import ObserverBase
+from torchao.quantization.pt2e.observer import HistogramObserver, PerChannelMinMaxObserver
+from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e
 
-    from xslim.torch import prepare
-    from xslim.torch.pt2e import XSlimQuantizer
-    from xslim.torch.pt2e.lsq import ScaleFakeQuantize
+from xslim.torch import prepare
+from xslim.torch.pt2e import XSlimQuantizer
+from xslim.torch.pt2e.lsq import ScaleFakeQuantize
 
 
-@unittest.skipUnless(importlib.util.find_spec("torchao"), "requires the torchao extra")
 class TestW4Quantization(unittest.TestCase):
     def setUp(self):
         self.addCleanup(torch.compiler.reset)

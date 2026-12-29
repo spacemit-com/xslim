@@ -66,7 +66,7 @@ Copy [goal-coco.json](v2/goal-coco.json) next to data, then set the real model a
 
 ## TorchAO
 
-Run `python -m pip install ".[torchao]"` from the repository root. Provide local torchvision weights. Each manifest row contains an image path relative to the manifest, a space and a zero-based ImageNet label. Calibration ignores labels. Add a separate `--train train.txt` to enable one QAT pass or omit it for PTQ. The example disables stochastic depth and dropout, freezes BN and uses each weight preset to export batch-one ONNX (opset 18 for W8 or 21 for W4). Use a fresh output path.
+Run `python -m pip install .` from the repository root. Provide local torchvision weights. Each manifest row contains an image path relative to the manifest, a space and a zero-based ImageNet label. Calibration ignores labels. Add a separate `--train train.txt` to enable one QAT pass or omit it for PTQ. The example disables stochastic depth and dropout, freezes BN and uses each weight preset to export batch-one ONNX (opset 18 for W8 or 21 for W4). Use a fresh output path.
 
 ```bash
 python samples/torchao_int8.py --model resnet50 --weights resnet50-11ad3fa6.pth --calibration calib.txt --output r50.onnx

@@ -22,7 +22,7 @@
 
 ## Features
 
-- [Native PyTorch](doc/examples.md#torchao) supports W8A8, W4A8 and W4A4 PTQ and QAT for Conv2d and Linear with an optional TorchAO frontend and a separate XSlimQuantizer. Initialize QAT from PTQ statistics with fixed scales or learned step sizes (LSQ).
+- [Native PyTorch](doc/examples.md#torchao) supports W8A8, W4A8 and W4A4 PTQ and QAT for Conv2d and Linear with the built-in TorchAO frontend and a separate XSlimQuantizer. Initialize QAT from PTQ statistics with fixed scales or learned step sizes (LSQ).
 - [**Agent mode**](#agent-mode) lets dsh, Codex and Claude Code tune for accuracy and latency within a budget and produce a model you can rebuild independently
 - **INT8 / FP16 / Dynamic Quantization** – multiple precision levels for different deployment scenarios
 - **JSON-driven configuration** – simple, declarative quantization setup
@@ -41,7 +41,7 @@ V3 supports dynamic INT8 for MatMul and Gemm with constant B. Choose [per-tensor
 
 3.0 requires Python ≥3.11, ONNX ≥1.22.0 and <1.23, and ONNX Runtime ≥1.31.1 and <1.32. Keep your existing 2.x environment for Python 3.9/3.10. New graphs built with `xslim.make_onnx_model(graph)` default to opset 26. See [migration and opset selection](doc/configuration.md#v3) for existing models. The [v3 samples](samples/v3/) combine static, dynamic and weight-only INT8 with FP16 on different consumer edges.
 
-For native PyTorch quantization, install `python -m pip install '.[torchao]'` from source in a separate environment. Run `xslim torch capabilities --json` to check availability. The extra uses torch 2.8, torchvision 0.23 and torchao 0.13.0. The TorchAO extra is independent of ONNX policies. The legacy settings and top-level `xslim.XSlimQuantizer` remain unchanged.
+The default installation includes TorchAO and ONNXScript. XSlim 3.0 requires `torch==2.8.*`, `torchvision==0.23.*`, `torchao==0.13.0` and `onnxscript==0.7.2`. Use a separate environment if other projects require a different PyTorch version. Run `xslim torch capabilities --json` to check PT2E and ONNX export. Existing `xslim[torchao]` install commands still work.
 
 ```bash
 python -m pip install xslim

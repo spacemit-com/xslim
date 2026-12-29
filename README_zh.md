@@ -22,7 +22,7 @@
 
 ## 特性
 
-- [原生 PyTorch](doc/examples_zh.md#torchao) 可选安装 TorchAO 后，使用独立的 XSlimQuantizer 对 Conv2d 和 Linear 进行 W8A8、W4A8 和 W4A4 的 PTQ 与 QAT。可用 PTQ 结果初始化 QAT，冻结或学习量化步长（LSQ）。
+- [原生 PyTorch](doc/examples_zh.md#torchao) 默认提供 TorchAO 前端，使用独立的 XSlimQuantizer 对 Conv2d 和 Linear 进行 W8A8、W4A8 和 W4A4 的 PTQ 与 QAT。可用 PTQ 结果初始化 QAT，冻结或学习量化步长（LSQ）。
 - [**Agent 模式**](#agent-模式)支持在 dsh、Codex 和 Claude Code 中按精度、时延和预算约束调优，并可独立复现交付模型
 - **INT8 / FP16 / 动态量化** — 多种精度级别满足不同部署场景
 - **JSON 驱动配置** — 简洁的声明式量化设定
@@ -41,7 +41,7 @@ v3 的标准 ONNX 动态 INT8 支持常量 B 的 MatMul 和 Gemm。激活可选[
 
 3.0 要求 Python ≥3.11、ONNX ≥1.22.0 且 <1.23、ONNX Runtime ≥1.31.1 且 <1.32。仍需 Python 3.9/3.10 的用户请保留原 2.x 环境。新建图用 `xslim.make_onnx_model(graph)` 默认输出 opset 26。已有模型的版本选择和迁移规则见 [v3 配置](doc/configuration_zh.md#v3)。用 [v3 样例](samples/v3/) 可按消费边组合静态 INT8、动态 INT8、仅权重 INT8 和 FP16。
 
-在独立环境中从源码运行 `python -m pip install '.[torchao]'` 可启用原生 PyTorch 量化。用 `xslim torch capabilities --json` 检查可用性。该扩展使用 torch 2.8、torchvision 0.23 和 torchao 0.13.0。原生 TorchAO 与 ONNX 策略相互独立。旧配置和顶层 `xslim.XSlimQuantizer` 均不变。
+默认安装包含 TorchAO 和 ONNXScript。XSlim 3.0 要求 `torch==2.8.*`、`torchvision==0.23.*`、`torchao==0.13.0` 和 `onnxscript==0.7.2`。若其他项目需要不同的 PyTorch 版本，请使用独立环境。运行 `xslim torch capabilities --json` 检查 PT2E 和 ONNX 导出。原有 `xslim[torchao]` 安装命令仍可使用。
 
 ```bash
 python -m pip install xslim

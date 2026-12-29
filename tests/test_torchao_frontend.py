@@ -1,6 +1,5 @@
-"""Integration boundaries for the optional native Torch PT2E workflow."""
+"""Integration boundaries for the native Torch PT2E workflow."""
 
-import importlib.util
 import json
 import subprocess
 import sys
@@ -18,7 +17,7 @@ from torch import nn
 from xslim.torch import prepare
 
 
-class TestOptionalFrontend(unittest.TestCase):
+class TestFrontendImports(unittest.TestCase):
     def test_legacy_entrypoints_do_not_import_torchao(self):
         code = """
 import sys
@@ -32,9 +31,9 @@ assert main(['torch','capabilities','--json']) == 0
 try:
     from xslim.torch.pt2e import XSlimQuantizer
 except ImportError as error:
-    assert 'xslim[torchao]' in str(error), error
+    assert 'TorchAO' in str(error), error
 else:
-    raise AssertionError('expected a missing extra')
+    raise AssertionError('expected a missing TorchAO dependency')
 """
         proc = subprocess.run([sys.executable, "-c", code], check=True, text=True, capture_output=True)
         result = json.loads(proc.stdout)["result"]
@@ -43,7 +42,6 @@ else:
         self.assertFalse(result["onnx_export_available"])
 
 
-@unittest.skipUnless(importlib.util.find_spec("torchao"), "requires the torchao extra")
 class TestNativePrepare(unittest.TestCase):
     def setUp(self):
         from xslim.torch.pt2e import XSlimQuantizer
@@ -102,7 +100,6 @@ class TestNativePrepare(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unquantized"):
             prepare(observed, (x,), quantizer=q)
 
-    @unittest.skipUnless(importlib.util.find_spec("onnxscript"), "requires onnxscript")
     def test_signed_onnx_round_trip(self):
         from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e
 

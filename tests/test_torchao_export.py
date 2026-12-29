@@ -1,6 +1,5 @@
 """Check the packed INT4 wire format and its actual saturation behavior."""
 
-import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
@@ -12,15 +11,13 @@ import onnxruntime as ort
 import torch
 from torch import nn
 
-if importlib.util.find_spec("torchao"):
-    from torchao.quantization.pt2e import FakeQuantizeBase
-    from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e
+from torchao.quantization.pt2e import FakeQuantizeBase
+from torchao.quantization.pt2e.quantize_pt2e import convert_pt2e
 
-    from xslim.torch import prepare
-    from xslim.torch.pt2e import XSlimQuantizer, export_onnx
+from xslim.torch import prepare
+from xslim.torch.pt2e import XSlimQuantizer, export_onnx
 
 
-@unittest.skipUnless(importlib.util.find_spec("torchao"), "requires the torchao extra")
 class TestPackedExport(unittest.TestCase):
     def setUp(self):
         self.addCleanup(torch.compiler.reset)
@@ -42,7 +39,6 @@ class TestPackedExport(unittest.TestCase):
         self.assertGreater(sites[0].scale.item(), 6)
         self.assertLess(sites[1].scale.item(), 0.5)
 
-    @unittest.skipUnless(importlib.util.find_spec("onnxscript"), "requires onnxscript")
     def test_odd_weight_count_signed_saturation_and_round_trip(self):
         example = torch.tensor([[-1.0, 0.0, 3.0]])
         for wb, ab in ((4, 4), (4, 8), (8, 8)):
