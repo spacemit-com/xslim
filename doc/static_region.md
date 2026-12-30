@@ -70,3 +70,32 @@ For a ResNet50 export on x86-64 with ORT 1.31.1 and SpacemiT EP 2.1.0-a5, the ex
 ```
 
 Use a unique node name in place of `op_type` to limit the override to one pool. Skip the rule if it does not match your graph. Run validation again on the intended device, library and shapes.
+
+## Propagate activation domains in v3
+
+Set `quantization_parameters.propagate_domains` to `true` to let compatible static nodes reuse an activation's scale, zero point and storage type. The default is `false`. The option is independent of weight and bias quantization. The selected profile, scalar activation dtype and lock checks apply to each edge. A rewrite cannot remove a public value or change another consumer of the bypassed edge.
+
+- With an eligible private Conv or Add output, a ReLU followed by a quantizer whose lowest code represents zero can use that quantizer for saturation.
+- For a private QDQ followed by `Clip(0,6)` and another quantizer, XSlim can keep just the output quantizer when its representable interval starts at zero and ends at or below six. The bounds must be constant scalar initializers. This removes rounding before the clamp. Dynamic bounds, a wider output range or an exposed preactivation keep the original boundary.
+- At a residual Add input, a second private QDQ can reuse the decoded upstream grid. Each branch keeps its own scale. A shared upstream branch remains available to its other consumers. A byte-preserving layout operation can also supply the grid.
+
+The pass runs after static region assembly and before progressive calibration observes subsequent regions. The original activation name identifies the retained QuantizeLinear. Its report representation is `relu_saturation` or `relu6_saturation`. `domain_propagation` lists counts and actions. Region entries marked `removed` describe discarded calibration boundaries. `calibrated_tensor` records the original observation when the live input changes.
+
+Dropping an intermediate rounding step may change predictions. Compare the two artifacts on the same held-out data and verify actual EP placement and timing. Node counts alone cannot predict speed. For the ResNet50 setup above, apply the same MaxPool preservation rule to both policies.
+
+### Lock specific nodes
+
+On a graph with static Add nodes, keep `propagate_domains` enabled and lock those Add nodes to the same static profile for a control run. This keeps the original residual grids while allowing independent ReLU6 patterns elsewhere. Use the profile name in your policy. The following example uses the built-in `static_int8` preset.
+
+```json
+{
+  "preset": "static_int8",
+  "rules": [
+    {"id": "keep_add", "match": {"op_type": "Add"}, "use": "static", "locked": true}
+  ]
+}
+```
+
+Insert this object as `precision_policy`. Lock `Clip` instead to test residual propagation separately in a ReLU6 model. Only use rules that match your graph. Compare both runs against the original calibration and the combined rewrite.
+
+To vary only one kind of rewrite, use `"propagate_domains": ["relu6"]` or `["residual"]` directly. The activation following a residual Add can then fold independently of grid reuse on the Add inputs. A lock protects the entire node and can also prevent a neighboring rewrite. For comparisons by rewrite kind, prefer the named settings.

@@ -96,3 +96,7 @@ python samples/torchao_int8.py --model efficientnet_v2_s --precision w4a8 --weig
 Run `python -m xslim quantize -c samples/v3/dynamic.json -i model.onnx -o dynamic.onnx` from the project root. The [mixed classifier and goal](v3/) require real lists and matching node types. See [policy examples](../doc/examples.md#v3) and [workspace commands](../doc/agent_workflow.md#v3).
 
 To compare dynamic activation ranges on the same Gemm and MatMul projections, run the [per-token policy](v3/dynamic_token.json) in place of [per-tensor](v3/dynamic.json). Keep the input, opset and preprocessing fixed and use different output paths. See [the two commands](../doc/examples.md#dynamic-token).
+
+Use the [AutoQuant classification goal](v3/autoquant.json) for mixed precision. See [inputs and commands](../doc/agent_workflow.md#autoquant).
+
+Pair [domain-goal.json](v3/domain-goal.json) with [static.json](v3/static.json) to [tune ReLU, ReLU6 and residual propagation](../doc/examples.md).

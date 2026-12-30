@@ -7,7 +7,7 @@ import sys
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="xslim", formatter_class=argparse.RawTextHelpFormatter,
-        epilog="Commands: capabilities, torch capabilities, inspect, migrate, optimize, repack, plan, quantize, validate, analyze, search-local, "
+        epilog="Commands: capabilities, torch capabilities, inspect, migrate, optimize, repack, plan, quantize, autotune, validate, analyze, search-local, "
                "recipe, knowledge, prepare, status, resume, evaluate, benchmark, compare, "
                "finalize, export, replay, verify. Use xslim COMMAND --help.",
     )

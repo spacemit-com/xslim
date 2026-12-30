@@ -173,3 +173,47 @@ xslim analyze --workspace run --mode profiles --profiles compact,fp32 --max-tria
 ### 迁移项目
 
 [迁移命令](frontends_zh.md) 分别转换策略和目标。新建工作区重新规划和验收。`profiles` 搜索保留失败试验及其原因，未通过阈值或零参考导致 NMSE 不可比较的候选不参与排名。工作区只保存能在内存中处理的单文件模型。
+
+<a id="autoquant"></a>
+## AutoQuant 自动混合精度搜索
+
+将[目标示例](../samples/v3/autoquant.json)复制到模型目录，按实际模型和数据修改。输入列表中每行是相对列表文件的路径。分类标签是以样本文件名为键、类别整数为值的 JSON 对象。请分别准备调优集和独立验证集。`max_drop=0.005` 表示允许 Top-1 下降 0.5 个百分点。
+
+```bash
+xslim autotune --goal autoquant.json --profiles whole,rows,compact,fp32 --max-trials 8 --json
+xslim autotune --workspace autoquant-run --profiles whole,rows,compact,fp32 --max-trials 12 --json
+```
+
+第一条命令建立工作区。第二条按相同配置恢复，最多累计评估 12 项，包含初始方案、失败项和已完成项。程序按原顺序重放反馈并校验候选产物。更换搜索范围、大小上限、后端或构建环境时，旧测量不会参与新排名。工作区预算跨搜索累计。已封存的工作区不能继续搜索。
+
+新工作区默认从 FP32 开始。也可给出 `-c policy.json` 使用 V3 初始策略，或在已有工作区使用当前计划。搜索先比较全局方案，再按可编辑节点的拓扑顺序二分，依据实测结果累计调整，最后对单组精调。即使浮点方案暂时最快，也会在预算内尝试低精度组合。锁定组、组内允许列表和目标授权始终生效。`allow_mixed=false` 允许同一种动态 INT8 的不同粒度共存，限制静态、动态和仅权重三种算法之间的混用。搜索为启发式，结果只代表已经尝试的方案。
+
+`autotune.json` 中的 `trials` 记录相对初始计划的修改、精度分布、体积和测量结果或失败原因。先检查模型体积和调优集精度，再对过关模型实测各形状延迟。失败、逾期或 NMSE 不可比的候选不能入选。`pareto` 保留在精度、P50、模型字节数三个维度上未被支配的候选。`best_accuracy` 和 `best_latency` 分别优先精度和速度。`best_balanced` 将前沿上三个维度各自按极差归一化，最小化与各维最优值的最大距离。默认 `selected` 使用 `best_latency`，启用性能等价区间后按下文规则复选。这些字段给出候选摘要 ID，模型位于 `candidates/<ID>/model.onnx`。多个目标可能选中同一模型。
+
+未提供 `--ep-lib` 时测量 CPU，结果只用于筛选。`searched` 表示存在可行候选。`infeasible` 表示已试方案没有通过约束。检查 `stop_reason`、`used` 和失败记录。时间预算在各阶段之间检查，单次转换或运行可能超时，超时结果不计入排名。
+
+在目标设备上可用以下命令一次完成设备搜索、封存验收和导出。请给新实验使用独立的工作区，按实际设备固定目标身份。示例中的严格回退策略会淘汰需要 CPU 执行的候选。
+
+```bash
+xslim autotune --goal autoquant.json --ep-lib ./libonnxruntime_ep_spacemit.so --finalize -o delivery --json
+```
+
+分步操作时先用 `--ep-lib` 搜索，随后运行 `xslim finalize --workspace autoquant-run --candidate <selected> --ep-lib ...`。**当前计划仍指向初始方案，必须显式指定选定的 ID。** 只有 `finalize` 才用验证集计算验收指标。工作区准备和恢复会读取数据以核对指纹与集合重叠。验收失败后不再用同一验证集挑选下一名。只有 `delivered` 状态可以导出。
+
+<a id="domain-search"></a>
+## 搜索激活量化域
+
+启用 `--search-domains` 后，AutoQuant 对每个精度方案先测初始配置，再以 `relu`、`relu6`、`residual` 为顺序，依次翻转一项、两项、三项，每个方案最多八个组合。只有存在对应类型且未锁定的静态节点时才枚举该项。FP32 初始方案需等精度搜索选中静态 INT8 后才有可搜索的域。每个方案中表现最好的实测结果用于指导后续精度调整。预算用尽时可能提前停止。
+
+每个实际转换的组合消耗完整转换预算。搜索内出现字节相同的 ONNX 时，记录 `identical_model` 和 `duplicate_of`，不再消耗评测试验，也不因计时波动获得额外名次。每次试验的 `domains` 表示开启的选项，`domain_counts` 表示实际改写次数。`selected_domains` 给出胜出组合，`[]` 表示全部关闭，`null` 表示没有合格候选。用 `selected` 和 `plan` 查看候选 ID 与已解析的配置。续跑时保持相同搜索范围，改变范围将独立排名，工作区预算仍然累计。
+
+<a id="adaptive"></a>
+## 性能接近时如何选择
+
+先按精度策略、模型体积、准确率、执行提供程序和各形状的延迟约束筛选。`--latency-tolerance 0.01` 允许所有 P50 不超过最快合格方案 1.01 倍的不同模型入围。区间始终锚定最低 P50，不能通过连续的小差距扩大。区间内优先精度损失最小者。同分时依次比较精度覆盖项与实际量化域改写次数之和、P50、模型字节数和候选 ID，取较小者。该规则用于最终复选，生成候选时仍用初筛延迟反馈。
+
+对于 `classification.top1`，`--initial-samples 64` 指定 `inputs.tuning` 列表前 64 个文件作为首轮。每个文件放一条预处理样本，按固定、有代表性的顺序排列。首轮必须覆盖列表中的全部输入形状。列表剩余部分作为扩样池，与校准集、验证集分开。重复张量会被拒绝。计时始终使用初筛样本，扩样只补测精度。
+
+至少两个方案入围且差距较小时，按共同前缀逐轮翻倍，最多用完整份调优列表。每个候选只推理本轮新增文件。每轮在相同累计样本上重算 Top-1 和相对同一 FP32 参考的下降量。无人达标、领先差距足够、样本用尽或预算不够整轮时停止。只有完成整轮后才更新选择。每个候选每轮额外消耗一次本地或设备试验，保留一次设备试验用于验收。重试可复用身份匹配且已完成的分段。更改初始规模会单独记录初筛历史，仅改性能区间可复用初筛证据。
+
+`trials`、`best_latency`、`best_accuracy`、`best_balanced` 和 `pareto` 对应同一初筛集。`selection` 记录入围候选、毫秒上界、改写数、轮次、停止原因和最终分数。`selected`、`selected_domains`、模型和清单路径指向实际胜出者。只有显式验收才会在独立验证集上计分。超时或未完成的轮次不参与决定。

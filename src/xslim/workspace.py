@@ -357,6 +357,8 @@ def _finalize(root, state, goal, key, folder, ep_lib):
     acceptance["contract_digest"] = _contract(goal, state["data"])
     acceptance["manifest_digest"] = state["candidates"][key]["manifest_digest"]
     state.update(state=acceptance["state"], acceptance=acceptance)
+    # A later report or export failure must never trigger a second holdout measurement.
+    write_json(root / "state.json", state)
     write_json(folder / "verify.json", acceptance)
     return acceptance
 
@@ -500,6 +502,9 @@ def _run_locked(root, state, goal, command, args):
         return _export(state, _candidate(root, state, state["frozen"]), args.output)
     if time.time() - state["started"] > goal.get("budget", {}).get("wall_time_s", math.inf):
         raise ValueError("BUDGET_EXHAUSTED: wall_time_s")
+    if command == "autotune":
+        from .autoquant import search
+        return search(root, state, goal, args)
     if command == "search-local":
         return _local_search(root, state, goal, args.request)
     if command == "plan":
@@ -587,6 +592,17 @@ def run(command, parser, argv):
     if command == "export":
         parser.add_argument("-o", "--output", required=True)
     args = parser.parse_args(argv)
+    return run_workspace(command, args)
+
+
+def check_inputs(goal, state):
+    if (_data_identity(goal) != state["data"] or
+            inspect_model(goal["model"])["fingerprint"] != state["source"]):
+        raise ValueError("EVIDENCE_MISMATCH: model or data changed")
+
+
+def run_workspace(command, args):
+    """One writer and the same fingerprint checks for CLI and Python searches."""
     root = args.workspace.resolve(strict=True)
     if command in ("status", "compare"):
         return load_json(root / "state.json")
@@ -597,9 +613,7 @@ def run(command, parser, argv):
         if digest(goal) != state["goal_digest"]:
             raise ValueError("EVIDENCE_MISMATCH: goal changed")
         if command not in ("status", "compare", "export"):
-            if (_data_identity(goal) != state["data"] or
-                    inspect_model(goal["model"])["fingerprint"] != state["source"]):
-                raise ValueError("EVIDENCE_MISMATCH: model or data changed")
+            check_inputs(goal, state)
         _recover(root, state)
         result = _run_locked(root, state, goal, command, args)
         if command not in ("status", "compare", "resume"):

@@ -540,3 +540,74 @@ xslim validate -i encoder.onnx --sample short.npz --sample long.npz \
 ```
 
 逐个形状查看 `result.partitions`。部署要求禁止回退时再用 `--cpu-fallback forbid` 检查。若怀疑优化器影响加载，可用 `--optimization-level basic` 做对照诊断，最终仍按实际部署设置验收。任务精度和延迟请用工作区评测流程验证。
+
+## AutoQuant
+
+将[目标示例](../samples/v3/autoquant.json)复制到项目目录，准备示例中指定的模型、数据列表和标签。以下两种写法任选一种。首次使用需要新工作区。
+
+```bash
+xslim autotune --goal autoquant.json --profiles whole,rows,compact,fp32 --max-trials 8 --json
+```
+
+```python
+from xslim import onnx as xs
+
+result = xs.autotune(goal="autoquant.json", profiles=["whole", "rows", "compact", "fp32"], max_trials=8)
+if result.get("selected"):
+    print(result["model"], result["pareto"])
+else:
+    print(result["state"], result.get("stop_reason"))
+```
+
+### 对比激活量化域传播
+
+沿用 [V3 静态样例](../samples/v3/static.json) 的文件布局，预先准备模型和校准数据。两个产物保留同一套偏置与激活类型。用 `xslim validate -i after.onnx --ep-lib ./libonnxruntime_ep_spacemit.so --sample input.npy --cpu-fallback forbid` 核对 EP 分配，对 before.onnx 也执行相同检查。
+
+```python
+import json
+from pathlib import Path
+from xslim import onnx as xs
+
+folder = Path("samples/v3").resolve()
+cfg = json.loads((folder / "static.json").read_text())
+cfg["calibration_parameters"]["input_parameters"][0]["data_list_path"] = str(folder / "data/calibration.txt")
+cfg["quantization_parameters"]["analysis_enable"] = False
+for flag, name in [(False, "before"), (True, "after")]:
+    cfg["quantization_parameters"]["propagate_domains"] = flag
+    xs.quantize(folder / "model.onnx", cfg, name + ".onnx")
+print(json.loads(Path("after.report.json").read_text())["domain_propagation"])
+```
+
+### 自动搜索静态模型的量化域传播策略
+
+将[目标文件](../samples/v3/domain-goal.json)和[初始静态配置](../samples/v3/static.json)复制到同一项目目录，分别命名为 `goal.json` 和 `static.json`。准备模型、标签和三份数据列表。以下示例任选一种新建工作区。在该初始配置下，`--profiles static` 固定精度。若只搜索激活饱和改写，使用 `--search-domains relu,relu6`。
+
+```bash
+xslim autotune --goal goal.json -c static.json --profiles static --search-domains --max-trials 8 --ep-lib ./libonnxruntime_ep_spacemit.so --json
+```
+
+```python
+from xslim import onnx as xs
+
+result = xs.autotune(goal="goal.json", config="static.json", profiles=["static"],
+                     search_domains=["relu", "relu6", "residual"], max_trials=8,
+                     ep_lib="./libonnxruntime_ep_spacemit.so")
+print(result["state"], result.get("selected_domains"), result.get("model"))
+```
+
+### 在最快方案的 1% 延迟范围内复选
+
+沿用上面的域搜索文件，并准备至少 64 张独立图片组成的调优列表。池中有 1,000 张时，两个接近的方案可依次评测 64、128、256、512、1,000 张。此时需额外预留 8 次试验。以下两种入口任选一种来新建工作区。
+
+```bash
+xslim autotune --goal goal.json -c static.json --profiles static --search-domains --latency-tolerance 0.01 --initial-samples 64 --max-trials 8 --ep-lib ./libonnxruntime_ep_spacemit.so --json
+```
+
+```python
+from xslim import onnx as xs
+
+result = xs.autotune(goal="goal.json", config="static.json", profiles=["static"],
+                     search_domains=True, max_trials=8, latency_tolerance=0.01,
+                     initial_samples=64, ep_lib="./libonnxruntime_ep_spacemit.so")
+print(result.get("best_latency"), result.get("selected"), result.get("selection"))
+```

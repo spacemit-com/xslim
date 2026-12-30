@@ -540,3 +540,74 @@ xslim validate -i encoder.onnx --sample short.npz --sample long.npz \
 ```
 
 Review `result.partitions` for each shape and repeat with `--cpu-fallback forbid` if CPU fallback is unacceptable. When an optimization affects loading, compare with `--optimization-level basic` for diagnosis, then validate with the actual deployment settings. Use the workspace evaluator for task accuracy and latency.
+
+## AutoQuant
+
+Copy the [example goal](../samples/v3/autoquant.json) into your project. Provide the model, lists and labels it names. Choose either command or Python for the initial search, which requires a new workspace.
+
+```bash
+xslim autotune --goal autoquant.json --profiles whole,rows,compact,fp32 --max-trials 8 --json
+```
+
+```python
+from xslim import onnx as xs
+
+result = xs.autotune(goal="autoquant.json", profiles=["whole", "rows", "compact", "fp32"], max_trials=8)
+if result.get("selected"):
+    print(result["model"], result["pareto"])
+else:
+    print(result["state"], result.get("stop_reason"))
+```
+
+### Compare activation domain propagation
+
+Prepare a model and calibration data following the [v3 static example](../samples/v3/static.json). Keep bias and activation types fixed. Check placement with `xslim validate -i after.onnx --ep-lib ./libonnxruntime_ep_spacemit.so --sample input.npy --cpu-fallback forbid` and repeat for before.onnx.
+
+```python
+import json
+from pathlib import Path
+from xslim import onnx as xs
+
+folder = Path("samples/v3").resolve()
+cfg = json.loads((folder / "static.json").read_text())
+cfg["calibration_parameters"]["input_parameters"][0]["data_list_path"] = str(folder / "data/calibration.txt")
+cfg["quantization_parameters"]["analysis_enable"] = False
+for flag, name in [(False, "before"), (True, "after")]:
+    cfg["quantization_parameters"]["propagate_domains"] = flag
+    xs.quantize(folder / "model.onnx", cfg, name + ".onnx")
+print(json.loads(Path("after.report.json").read_text())["domain_propagation"])
+```
+
+### Tune domain propagation on a fixed static model
+
+Use [goal 2](../samples/v3/domain-goal.json) and [the static seed](../samples/v3/static.json) in the same project directory as `goal.json` and `static.json`. Supply the model, label file and three data lists. Choose either example for a new run. With this seed, `--profiles static` keeps precision fixed. To vary only activation saturation, pass `--search-domains relu,relu6` instead.
+
+```bash
+xslim autotune --goal goal.json -c static.json --profiles static --search-domains --max-trials 8 --ep-lib ./libonnxruntime_ep_spacemit.so --json
+```
+
+```python
+from xslim import onnx as xs
+
+result = xs.autotune(goal="goal.json", config="static.json", profiles=["static"],
+                     search_domains=["relu", "relu6", "residual"], max_trials=8,
+                     ep_lib="./libonnxruntime_ep_spacemit.so")
+print(result["state"], result.get("selected_domains"), result.get("model"))
+```
+
+### Compare models within 1% of the fastest P50
+
+Use the domain search files above and a tuning list with at least 64 separate images. For a pool of 1,000, two closely matched finalists can advance through 64, 128, 256, 512 and 1,000 images. Allow eight additional evaluation trials in that case. Choose either interface for a new workspace.
+
+```bash
+xslim autotune --goal goal.json -c static.json --profiles static --search-domains --latency-tolerance 0.01 --initial-samples 64 --max-trials 8 --ep-lib ./libonnxruntime_ep_spacemit.so --json
+```
+
+```python
+from xslim import onnx as xs
+
+result = xs.autotune(goal="goal.json", config="static.json", profiles=["static"],
+                     search_domains=True, max_trials=8, latency_tolerance=0.01,
+                     initial_samples=64, ep_lib="./libonnxruntime_ep_spacemit.so")
+print(result.get("best_latency"), result.get("selected"), result.get("selection"))
+```

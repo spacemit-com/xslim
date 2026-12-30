@@ -6,7 +6,7 @@ import numpy as np
 import onnx
 
 from .bundle import sha256_file
-from .policy import read_config
+from .policy import calibration_options, read_config
 from .precision import digest
 from .precision_v3 import QUANT_MODES
 
@@ -66,7 +66,12 @@ def build_identity(environment, data, cfg, plan):
         scope.update(calibration=data["calibration"], settings=cal, quantization=cfg.get("quantization_parameters"),
                      preprocess=[sha256_file(item["preprocess_file"].rsplit(":", 1)[0])
                                  for item in cal["input_parameters"] if ":" in (item.get("preprocess_file") or "")])
-    return digest(scope), digest([plan["digest"], scope])
+    # Only the raw region cache can cross rewrite policies. Frozen builds retain
+    # the original full identity, including legacy boolean settings.
+    build = digest([plan["digest"], scope])
+    if "quantization" in scope:
+        scope["quantization"] = calibration_options(scope["quantization"])
+    return digest(scope), build
 
 
 def knowledge_route(profiles):

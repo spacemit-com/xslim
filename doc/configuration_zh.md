@@ -387,3 +387,35 @@ Gemm 先执行 `transA` 再统计激活，`transB` 离线并入权重布局，�
 | `--cpu-fallback` | 默认 `report` 记录 EP 和 CPU 执行事件。`forbid` 需指定 EP 库，并且禁止 CPU 回退。 |
 
 命令先检查 ONNX 结构并创建 ORT 会话，再逐个执行样本并检查输出张量。`model_sha256` 仅覆盖 ONNX 文件。若 `external_data` 为 true，请另行记录外部权重的摘要。无样本时 `inference` 为 `not_run`。EP 分区按每种形状抽取一个样本。`task_accuracy` 和 `runtime_precision` 始终标为未验证。JSON 协议中，参数、图或样本错误返回 2，缺少 EP 输入返回 3，会话、推理或分区验证失败返回 5。查看首条错误码可定位失败阶段。
+
+## AutoQuant 参数
+
+`xslim autotune` 需要指定 `--goal FILE`（以目标版本 2 新建工作区）或 `--workspace DIR`（已有工作区），二选一。目标文件必须包含 `performance.warmup`、`iterations` 和 `repeats`。可以通过 `performance.constraints.max_p50_ms` 或 `max_p95_ms` 限制每种形状的延迟。详见[搜索和验收](agent_workflow_zh.md#autoquant)。
+
+| 选项 | 含义 |
+|---|---|
+| `-c FILE` | 可选 V3 初始策略。默认使用当前计划，或采用 FP32 初始方案和目标授权的 profile。初始方案始终参与比较。 |
+| `--profiles LIST` | 逗号分隔的候选项。默认使用初始策略中的具名 profile、FP32 和 FP16。具名 profile 必须在策略中定义并获目标授权。 |
+| `--groups LIST` | 逗号分隔的计划组 ID。默认搜索全部可编辑组。 |
+| `--max-trials N` | 累计候选上限，正整数，默认 12。工作区预算同时生效。 |
+| `--max-model-bytes N` | 可选的 ONNX 文件字节数上限，正整数。 |
+| `--ep-lib FILE` | 在指定 EP 上调优和测量。省略时使用 CPU 做诊断。 |
+| `--finalize` | 必须指定 EP。冻结满足条件且 P50 最低的候选，执行独立验收。 |
+| `-o DIR` | 仅与 `--finalize` 配合使用。验收通过后导出到工作区外的新目录。 |
+
+自动生成的静态配置采用 `inputs.calibration`，CPU minmax，batch 为 1，最多 128 步，`finetune_level=0`。输入使用预处理好的 NPY，多输入使用带名称的 NPZ。自定义校准需显式传入策略。每次未命中缓存的转换扣一次完整转换预算。每个进入评测的候选扣一次本地或设备试验预算，精度未通过而跳过计时的也计入。为最终验收预留一次完整转换和一次设备试验。工作区内 `autotune.json` 保留给搜索报告。
+
+### 静态量化域传播
+
+`quantization_parameters.propagate_domains` 默认 `false`，取 `true` 时启用全部三种改写，也可以用非空数组独立指定 `relu`、`relu6`、`residual`，例如 `["relu6","residual"]`。重复项、未知名称和空数组会被拒绝。仅扩展 V3 静态 INT8 策略可以启用。v2 和 `operator_set=v2` 配置不接受此字段。开关组合参与计划和冻结产物的身份校验。图改写之前的区域校准结果可复用，渐进校准仍按实际输入判断是否需要重算。详见[静态区域](static_region_zh.md)。
+
+在 AutoQuant 中，`--search-domains` 搜索全部三种决策，也可用逗号分隔要搜索的名称，其他选项沿用初始设置。Python 对应参数为 `search_domains=True` 或名称序列。省略参数时维持原有固定行为。该搜索作用于整张图，不能与 `--groups` 同用。已有锁和 profile 边界仍然生效。详见[搜索顺序](agent_workflow_zh.md#domain-search)。
+
+### AutoQuant 可选复选参数
+
+| CLI | `xslim.onnx.autotune` | 含义 |
+|---|---|---|
+| `--latency-tolerance 0.01` | `latency_tolerance=0.01` | P50 相对容差，范围 [0, 1]。0.01 表示 1%，显式指定 0 仅允许延迟完全相同。 |
+| `--initial-samples 64` | `initial_samples=64` | 正整数，不超过调优文件数。开启分类 Top-1 自适应扩样，省略容差时默认 1%。 |
+
+两项均省略时保持原行为，使用完整调优集并选最低 P50。只设容差时仍用全量调优集，支持原有全部指标。扩样要求每份 NPY 或命名 NPZ 仅含一条分类样本，调优文件总数就是扩样上限。体积和 P95 等约束仍须满足。详见[复选机制](agent_workflow_zh.md#adaptive)。

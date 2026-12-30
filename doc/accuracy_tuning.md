@@ -505,3 +505,19 @@ On some x86 CPUs without VNNI, a U8 × S8 kernel can saturate intermediate pairs
 The standalone [ONNX frontend](frontends.md) can use up to 16 calibration batches for an automatic report on a v3 static conversion. For a separate diagnostic run, use `xslim analyze -i model.onnx -q q.onnx --report q.report.json --sample tuning.npy -o layers.md --json`. Inspect the omitted tensors, sample counts and zero-reference cases before comparing MSE, cosine similarity, SNR or range histograms. Recheck any proposed changes on the original task with independent inputs. Record optimization level, providers and CPU fallback for each candidate.
 
 Per-tensor DynamicQuantizeLinear assumes the signed activation span fits FP32. If finite inputs near both limits produce nonfinite results, try `activation.safe_range=true` with `granularity=per_tensor`. Compare both accuracy and latency because the extra scaling can change fusion. On x86-64, `xslim validate --x64-quant-precision` explicitly requests ORT's precision setting. Keep a control run without the flag. Verify shared weights and deployment session support before adopting it.
+
+### AutoQuant
+
+[Automatic search](agent_workflow.md#autoquant) screens candidates on tuning inputs. It uses task metric drop from FP32 or worst NMSE with per-output checks. Consider sample resolution when specifying a limit. On 64 images, one changed Top-1 prediction can move the metric by 1.5625 percentage points. Keep inputs and timing settings fixed and reserve the holdout for acceptance. Without task labels, report task accuracy as unverified.
+
+### Check domain propagation
+
+Compare `propagate_domains` on tuning inputs with identical calibration samples, precision rules and EP sessions. Inspect coarse rounding before ReLU6 and requantization on skip connections. Cross-check `domain_propagation.actions` against the graph and record task accuracy, P50, P95 and CPU fallback separately. Reserve independent validation for acceptance.
+
+### Automatic domain comparisons
+
+Use the same calibration and tuning samples across domain combinations. A measured latency winner may have lower task accuracy than another feasible configuration. Inspect `best_accuracy`, `pareto` and the per-trial counts before freezing. Check close latency differences by alternating the two artifacts on identical inputs. Never use holdout scores to revise the ranking.
+
+### When to add tuning samples
+
+AutoQuant checks paired correctness for each finalist against the current best. With `d` samples on which only one of the pair is correct, a lead of at most `1.96 × sqrt(d)` correct predictions triggers another round if possible. A tie with zero disagreements also triggers expansion. This is a cost-control heuristic, not a confidence guarantee, especially with repeated looks or multiple candidates. A winner at the pool limit may still be statistically indistinguishable. Keep the holdout independent. Report the actual number of tuning samples and the resolution of the metric.

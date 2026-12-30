@@ -96,3 +96,7 @@ python samples/torchao_int8.py --model efficientnet_v2_s --precision w4a8 --weig
 从项目根目录执行 `python -m xslim quantize -c samples/v3/dynamic.json -i model.onnx -o dynamic.onnx`。[混合分类模型与目标配置](v3/) 需要真实清单及匹配的算子类型。详见[策略示例](../doc/examples_zh.md#v3)和[工作区命令](../doc/agent_workflow_zh.md#v3)。
 
 在相同 Gemm 和 MatMul 投影上对比动态激活粒度时，可以将[逐张量](v3/dynamic.json)配置替换为[逐 Token](v3/dynamic_token.json)。请固定输入、opset 和预处理，分别指定输出路径。详见[对照命令](../doc/examples_zh.md#dynamic-token)。
+
+使用 [AutoQuant 分类目标](v3/autoquant.json) 做混合精度搜索。输入数据和命令见[调优说明](../doc/agent_workflow_zh.md#autoquant)。
+
+配套使用 [domain-goal.json](v3/domain-goal.json) 和 [static.json](v3/static.json)，[独立搜索 ReLU、ReLU6 和残差传播](../doc/examples_zh.md)。

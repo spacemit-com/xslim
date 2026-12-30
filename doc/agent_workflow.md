@@ -172,3 +172,47 @@ To compare activation granularity in 3.0, declare both `whole` and `rows` from t
 ### Migrate a project
 
 [Migrate](frontends.md) the policy and goal separately. Create a fresh workspace and repeat planning and acceptance. Profile trials retain failed measurements and reasons. Ranking excludes failed candidates and incomparable NMSE for zero references. Workspaces store single-file models that fit in memory.
+
+<a id="autoquant"></a>
+## AutoQuant mixed-precision search
+
+Copy the [example goal](../samples/v3/autoquant.json) next to your model and adjust paths and limits. Use one path per line, relative to the list file. Classification labels are a JSON object mapping sample filenames to integer classes. Use separate tuning and validation sets. `max_drop=0.005` allows a drop of 0.5 percentage points in Top-1.
+
+```bash
+xslim autotune --goal autoquant.json --profiles whole,rows,compact,fp32 --max-trials 8 --json
+xslim autotune --workspace autoquant-run --profiles whole,rows,compact,fp32 --max-trials 12 --json
+```
+
+The first command creates a workspace. The second resumes the same search up to a cumulative 12 trials including the seed, failures and completed trials. XSlim replays feedback in order and checks candidate artifacts. Changing the search scope, size cap, backend or build environment separates earlier measurements from the new ranking. Budgets are shared across searches. Sealed workspaces cannot resume tuning.
+
+A fresh workspace starts from FP32 by default. Use `-c policy.json` for a v3 seed or use the current plan in an existing workspace. The search compares global alternatives, bisects editable groups in topological order, accumulates changes using measured feedback and refines individual groups. It can try combinations of compressed profiles even if the floating control is fastest. Locks, allowed lists and goal permissions always apply. `allow_mixed=false` permits different granularities of dynamic INT8 together but prevents combining static, dynamic and weight-only algorithms. The heuristic can only recommend candidates it has tried.
+
+In `autotune.json`, `trials` lists seed-relative overrides, precision counts, bytes, measurements or failure reasons. The engine screens size and tuning accuracy before benchmarking each shape. Failed, late and incomparable NMSE trials are excluded. `pareto` contains candidates that are nondominated on accuracy, P50 and model bytes. `best_accuracy` and `best_latency` prioritize accuracy and speed respectively. `best_balanced` minimizes the largest distance from the best value on each dimension after normalizing by that dimension's range on the frontier. By default `selected` uses `best_latency`. The optional latency band changes the final choice as described below. These fields are candidate IDs. Find each model under `candidates/<ID>/model.onnx`. Different objectives may select the same model.
+
+Without `--ep-lib` the search uses CPU measurements for screening. `searched` means a feasible candidate was found. `infeasible` means none of the evaluated options met the constraints. Check `stop_reason`, `used` and failure records. Time is checked between stages. A conversion or measurement may overrun, in which case the late trial cannot win.
+
+On the target device, the following command searches, seals one winner, verifies it and exports a delivery. Use a fresh workspace for a new experiment and pin target identity. The example forbids CPU fallback, so candidates requiring it cannot qualify.
+
+```bash
+xslim autotune --goal autoquant.json --ep-lib ./libonnxruntime_ep_spacemit.so --finalize -o delivery --json
+```
+
+For separate steps, search with `--ep-lib` then run `xslim finalize --workspace autoquant-run --candidate <selected> --ep-lib ...`. **The current plan stays on the seed. Pass the selected ID explicitly.** Only finalization scores the holdout. Preparation and resume read the data for fingerprint and overlap checks. A failed acceptance never promotes the next candidate on the same holdout. Only `delivered` allows export.
+
+<a id="domain-search"></a>
+## Search activation domains
+
+With `--search-domains` AutoQuant tests the seed settings first for each precision proposal, then toggles one, two and three of the requested decisions, in `relu`, `relu6`, `residual` order. The maximum is eight combinations per precision proposal. Only unlocked static operators of the corresponding type create axes. An initial FP32 control has no eligible axes until a precision edit selects static INT8. The best measured result for the proposal guides subsequent precision edits. The default trial budget can stop this process early.
+
+Each converted combination uses the normal conversion budget. Identical ONNX bytes within this search are recorded as `identical_model` with `duplicate_of`. They consume no additional evaluation trial and cannot earn another position by timing noise. `domains` in each trial gives enabled options, `domain_counts` gives actual rewrite counts. `selected_domains` is the winning configuration, `[]` for all off, or `null` without a winner. Read `selected` and `plan` for the precise candidate and resolved configuration. Use the same domain search scope when resuming. Changing that scope starts a separate ranking, retaining workspace budgets.
+
+<a id="adaptive"></a>
+## Choose between close candidates
+
+First screen candidates under the normal precision, size, accuracy, provider and per-shape latency constraints. Setting `--latency-tolerance 0.01` admits every feasible, distinct model with P50 at most 1.01 times the fastest feasible P50. The band is anchored to the minimum. A chain of small differences cannot widen it. Choose the lowest accuracy loss inside the band. Break ties by fewer precision overrides plus realized domain rewrites, then lower P50, fewer bytes and candidate ID. This preference applies to the final selection. The proposal heuristic still uses measured screening latency.
+
+For `classification.top1`, `--initial-samples 64` starts with the first 64 files of `inputs.tuning`. Put one preprocessed sample per file in a fixed representative order. Include every input shape in that prefix. The rest of this list is a reserve, separate from calibration and validation. Duplicate tensors are rejected. All timing uses the initial prefix, even when accuracy evaluation expands.
+
+If two or more candidates remain and the lead is small, double the common prefix up to the full list. Run only the newly added files for each finalist. Recompute Top-1 and the drop from the same FP32 reference on each cumulative set. Stop if nobody passes, the leader separates, the pool is exhausted or the budget cannot cover a full round. Only complete rounds count toward selection. Each additional candidate evaluation costs one local or device trial, with one device trial reserved for acceptance. A retry reuses completed segments with matching identities. Changing the initial prefix starts a separate screening history. Changing only the latency margin can reuse screening evidence.
+
+`trials`, `best_latency`, `best_accuracy`, `best_balanced` and `pareto` describe the common initial comparison. `selection` records the shortlist, cutoff in milliseconds, rewrite counts, rounds, stopping reason and finalist scores. `selected`, `selected_domains`, model and manifest paths identify the actual winner. Only explicit finalization scores the independent holdout. A late or incomplete round never substitutes for acceptance.

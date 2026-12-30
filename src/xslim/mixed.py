@@ -343,6 +343,11 @@ def _materialize(model, names, plan, cfg, report, region_cache, external=None):
         if halves:
             _half(graph_model, halves, fold_literals=not v3)
 
+    propagation = None
+    if v3 and cfg.get("quantization_parameters", {}).get("propagate_domains"):
+        propagation = {names[i]: (decisions[i]["use"], profile.get("activation", {}).get("dtype", "int8"))
+                       for i, profile in static.items() if not decisions[i]["locked"]}
+        report["domain_propagation"] = {"relu6": 0, "relu": 0, "residual": 0, "actions": []}
     if not static_regions:
         lower_nonstatic(model)
         return model
@@ -356,8 +361,9 @@ def _materialize(model, names, plan, cfg, report, region_cache, external=None):
         lower_nonstatic(model)
         groups = [{names[i]: i for i in region} for region in static_regions]
         return progressive_regions(model, groups, {names[i]: p for i, p in static.items()}, cfg, report,
-                                   region_cache=region_cache)
-    model = convert_static_regions(model, static_regions, static, cfg, report=report, region_cache=region_cache)
+                                   region_cache=region_cache, propagation=propagation)
+    model = convert_static_regions(model, static_regions, static, cfg, report=report, region_cache=region_cache,
+                                   propagation=propagation)
     lower_nonstatic(model)
     return model
 
@@ -377,6 +383,10 @@ def apply_plan(source, plan, cfg, *, region_cache=None, external=None):
     if cfg.get("quantization_parameters", {}).get("analysis_enable"):
         report["analysis"] = {"state": "pending", "reason": "Run xslim analyze with explicit evaluation inputs"}
     model = _materialize(model, names, plan, cfg, report, region_cache if v3 else None, external)
+    if "domain_propagation" in report:
+        from .domain_propagation import record_actions
+
+        record_actions(report["domain_propagation"], report["regions"])
     by_name = {n.name: n for n in model.graph.node}
     if v3:
         from .precision_v3 import source_opset
@@ -535,6 +545,7 @@ def _verify_realization(source, model, decisions, report, types, by_name, *, ext
     source_shapes = {k: list(w.dims) for k, w in source_weights.items()}
     transposes = {n.input[0]: n for n in model.graph.node if n.op_type == "Transpose" and n.name not in source_names}
     static = {item["node"] for item, d in zip(report["realized"], decisions) if d["precision"] == "static_int8"}
+    folds = {a["node"]: a for a in report.get("domain_propagation", {}).get("actions", []) if a["kind"] != "residual"}
     for src, decision, item in zip(source.graph.node, decisions, report["realized"], strict=True):
         n = by_name[item["node"]]
         mode = decision["precision"]
@@ -567,7 +578,12 @@ def _verify_realization(source, model, decisions, report, types, by_name, *, ext
                 raise ValueError(f"Weight-only INT8 plan was not realized for {n.name}")
             item.update(nodes=[dq.name, n.name], codes=dq.input[0], scale=dq.input[1])
         elif mode == "static_int8":
-            _static_evidence(src, n, profile, item, producers, static, weights, source_weights)
+            if n.name in folds:
+                from .domain_propagation import verify_saturation
+
+                verify_saturation(folds[n.name], src, n, item, profile, producers, weights)
+            else:
+                _static_evidence(src, n, profile, item, producers, static, weights, source_weights)
         elif mode == "fp16":
             if any(types.get(x) in (None, T.FLOAT) for x in (*n.input, *n.output) if x):
                 raise ValueError(f"Unconverted FP16 data port at {n.name}")

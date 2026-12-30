@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 
 import onnx as _onnx
 
+from .autoquant import autotune
 from .migration import LEVELS, backend_config, migrate, migrate_goal
 from .mixed import _paths, convert_model, json_bytes
 from .model_io import guard_calibration, guard_outputs, repack_model as repack, save_model
@@ -13,7 +14,7 @@ from .policy import load_json, read_config
 from .precision import digest, inspect_model as inspect, plan_model
 from .validation import validate_model as validate
 
-__all__ = ["inspect", "plan", "quantize", "migrate", "migrate_goal", "analyze", "optimize", "validate", "repack"]
+__all__ = ["autotune", "inspect", "plan", "quantize", "migrate", "migrate_goal", "analyze", "optimize", "validate", "repack"]
 
 
 def __getattr__(name):

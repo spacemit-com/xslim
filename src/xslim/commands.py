@@ -19,6 +19,7 @@ def capabilities():
     import platform
     import onnx
     import onnxruntime as ort
+    from .domain_propagation import DOMAIN_KINDS
     from .static_domains import ACTIVATION_QDQ_OPS, INTEGER_DOMAIN_OPS
     from ._version import __version__
     from .precision_v3 import DEFAULT_OPSET, MAX_TARGET_OPSET, MIN_INT8_OPSET, MIN_TOKEN_OPSET, QUANT_MODES, WEIGHT_OPS
@@ -27,11 +28,12 @@ def capabilities():
         "runtime": {"python": platform.python_version(), "onnx": onnx.__version__,
                     "onnxruntime": ort.__version__, "architecture": platform.machine(),
                     "available_providers": ort.get_available_providers()},
-        "commands": ["capabilities", "torch capabilities", "inspect", "plan", "quantize", "validate", "optimize", "migrate", "repack",
+        "commands": ["capabilities", "torch capabilities", "inspect", "plan", "quantize", "autotune", "validate", "optimize", "migrate", "repack",
                      "analyze", "search-local", "recipe", "knowledge"],
         "config_versions": [1, 2, 3],
+        "autotune": {"latency_tolerance": True, "adaptive_tuning": ["classification.top1"]},
         "workspace_versions": [{"goal": 1, "policy": 2, "patch": 1}, {"goal": 2, "policy": 3, "patch": 2}],
-        "v3": {"profile_modes": list(QUANT_MODES), "weight_only": sorted(WEIGHT_OPS),
+        "v3": {"search_domains": list(DOMAIN_KINDS), "profile_modes": list(QUANT_MODES), "weight_only": sorted(WEIGHT_OPS),
                "dynamic": ["MatMul", "Gemm"], "dynamic_activation": ["per_tensor", "per_token"],
                "per_token_min_opset": MIN_TOKEN_OPSET,
                "default_new_opset": DEFAULT_OPSET, "max_target_opset": MAX_TARGET_OPSET,
@@ -43,7 +45,7 @@ def capabilities():
                "domain_policy": ["standard", "preserve"],
                "analysis": ["sensitivity", "profiles", "graphwise"]},
         "recipe_capabilities": ["fp16", "local_replay"],
-        "workspace_commands": ["prepare", "plan", "quantize", "resume", "status", "compare", "evaluate",
+        "workspace_commands": ["autotune", "prepare", "plan", "quantize", "resume", "status", "compare", "evaluate",
                                "benchmark", "analyze", "search-local", "finalize", "export", "replay", "verify"],
         "routes": ["static", "dynamic", "none"],
         "fp16": sorted(HALF_OPS),
@@ -64,6 +66,30 @@ def execute(argv):
         from .knowledge.cli import run
         return run(argv)
     parser = Parser(prog=f"xslim {command}", allow_abbrev=False)
+    if command == "autotune":
+        from .autoquant import autotune
+        source = parser.add_mutually_exclusive_group(required=True)
+        source.add_argument("--goal", type=Path, help="Goal v2 for a new workspace")
+        source.add_argument("--workspace", type=Path, help="Existing workspace with an optional current v3 plan")
+        parser.add_argument("-c", "--config", type=Path, help="Optional v3 seed policy")
+        parser.add_argument("--profiles", help="Comma-separated profile names to try in addition to the seed")
+        parser.add_argument("--groups", help="Comma-separated group IDs to search")
+        parser.add_argument("--search-domains", nargs="?", const="relu,relu6,residual",
+                            help="Search all or a comma-separated subset of relu, relu6, residual")
+        parser.add_argument("--max-trials", type=int, default=12, help="Total proposals including seed and cached trials")
+        parser.add_argument("--max-model-bytes", type=int)
+        parser.add_argument("--latency-tolerance", type=float,
+                            help="Relative P50 margin from the fastest eligible model (0.01 means 1%%)")
+        parser.add_argument("--initial-samples", type=int,
+                            help="Initial top-1 tuning prefix. Double for close finalists (default margin 1%%).")
+        parser.add_argument("--ep-lib", help="Measure on SpacemiT EP. Omit for CPU diagnostics")
+        parser.add_argument("--finalize", action="store_true", help="Seal and verify one winner using --ep-lib")
+        parser.add_argument("-o", "--output", help="New delivery directory after successful --finalize")
+        args = parser.parse_args(rest)
+        for field in ("profiles", "groups", "search_domains"):
+            if getattr(args, field) is not None:
+                setattr(args, field, [v.strip() for v in getattr(args, field).split(",")])
+        return autotune(**vars(args))
     if command == "torch":
         parser.add_argument("action", choices=["capabilities"])
         parser.parse_args(rest)
