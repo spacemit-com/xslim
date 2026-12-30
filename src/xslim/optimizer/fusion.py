@@ -93,7 +93,9 @@ class FlattenGemmFusionPass(QuantizationOptimizationPass):
             if op.type in {"Gemm"}:
                 if op.inputs[1].is_parameter and op.attributes.get("transB", 0) == 0:
                     op.attributes["transB"] = 1
-                    op.inputs[1].value = torch.permute(op.inputs[1].value, [1, 0])
+                    # Match the layout of a stored transB=1 initializer. A strided
+                    # transpose can change the matmul reduction order and output scale.
+                    op.inputs[1].value = op.inputs[1].value.t().contiguous()
 
 
 class FormatBatchNormalizationPass(QuantizationOptimizationPass):

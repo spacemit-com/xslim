@@ -882,6 +882,23 @@ class TestFusionPasses(unittest.TestCase):
         graph._graph_outputs[gemm_out.name] = gemm_out
         return graph, flatten_op, gemm_op
 
+    def test_gemm_layout_matches_pretransposed_weight_before_calibration(self):
+        # A strided view can select a different FP32 reduction order during calibration.
+        weight = torch.linspace(-1, 2, 24 * 3).reshape(24, 3)
+        graph = BaseGraph(name="gemm")
+        for name, value, attrs in (("original", weight, {}), ("stored", weight.T.contiguous(), {"transB": 1})):
+            op = make_op(name, "Gemm", attributes=attrs, num_inputs=2)
+            op.inputs[1].is_parameter = True
+            op.inputs[1].value = value
+            graph.operations[name] = op
+            graph.variables.update({v.name: v for v in op.inputs + op.outputs})
+
+        FlattenGemmFusionPass().optimize(graph, dataloader=[], executor=None)
+
+        for op in graph.operations.values():
+            self.assertEqual(op.attributes["transB"], 1)
+            torch.testing.assert_close(op.inputs[1].value, weight.T.contiguous(), rtol=0, atol=0, check_stride=True)
+
     def test_flatten_gemm_fusion_uses_spatial_rank_for_conv_attrs(self):
         graph, flatten_op, gemm_op = self._build_flatten_gemm_graph()
         input_var = graph.variables["input"]
