@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
+import platform
 import unittest
 
 import numpy as np
@@ -26,9 +27,13 @@ def linear(op="MatMul", literal=False, trans=False):
                                             [port("y", [1, 3])], [] if literal else [t]), opset=18)
 
 
-def session(m):
+def session(m, *, x64_precision=False):
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = opts.inter_op_num_threads = 1
+    # Keep conversion checks independent of saturating U8 x S8 sums on AVX2.
+    # Opt in per graph: the ORT rewrite is incompatible with some models, including this LSTM.
+    if x64_precision and platform.machine().lower() in ("amd64", "x86_64"):
+        opts.add_session_config_entry("session.x64quantprecision", "1")
     return ort.InferenceSession(m.SerializeToString(), opts, providers=["CPUExecutionProvider"])
 
 
@@ -91,7 +96,7 @@ class UnifiedOnnx(unittest.TestCase):
         self.assertEqual(src.SerializeToString(), initial)
         self.assertIn("MatMulInteger", [n.op_type for n in q.graph.node])
         self.assertNotIn("Constant", [n.op_type for n in q.graph.node])
-        np.testing.assert_allclose(session(q).run(None, {"x": self.x})[0],
+        np.testing.assert_allclose(session(q, x64_precision=True).run(None, {"x": self.x})[0],
                                    session(src).run(None, {"x": self.x})[0], rtol=.025, atol=.01)
 
     def test_optimize_tracks_aliases_and_retains_public_outputs(self):
@@ -138,7 +143,8 @@ class UnifiedOnnx(unittest.TestCase):
             out = xslim.onnx.quantize(m, cfg, self.root / f"{op}.onnx")
             self.assertIn(("com.microsoft", expected), [(n.domain, n.op_type) for n in out.graph.node])
             feed = {"x": np.linspace(-1, 1, 8, dtype=np.float32).reshape(x)}
-            np.testing.assert_allclose(session(out).run(None, feed)[0], session(m).run(None, feed)[0], atol=.025)
+            actual = session(out, x64_precision=op == "Attention").run(None, feed)[0]
+            np.testing.assert_allclose(actual, session(m).run(None, feed)[0], atol=.025)
             cfg["precision_policy"]["rules"] = []
             with self.assertRaisesRegex(ValueError, "BACKEND"):
                 xslim.onnx.plan(m, cfg)
@@ -188,7 +194,6 @@ class UnifiedOnnx(unittest.TestCase):
             xslim.onnx.migrate_goal(dict(goal, routes=["static"]), policy=cfg)
 
     def test_safe_per_tensor_dynamic_range_and_session_evidence(self):
-        import platform
         from onnx.reference import ReferenceEvaluator
 
         cfg = {"schema_version": 3, "precision_policy": {"default": "proj", "profiles": {
@@ -320,5 +325,5 @@ class UnifiedOnnx(unittest.TestCase):
         self.assertEqual(out.graph.node[-1].op_type, "Softmax")
         self.assertEqual(out.graph.node[-1].input[0], "hidden")
         self.assertIn("QuantizeLinear", [n.op_type for n in out.graph.node])
-        np.testing.assert_allclose(session(out).run(None, {"x": x})[0], session(model).run(None, {"x": x})[0],
-                                   atol=.01)
+        actual = session(out, x64_precision=True).run(None, {"x": x})[0]
+        np.testing.assert_allclose(actual, session(model).run(None, {"x": x})[0], atol=.01)

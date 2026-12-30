@@ -1,5 +1,6 @@
 """Automatic mixed precision must honor the same evidence boundary as manual trials."""
 import json
+import platform
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -154,6 +155,9 @@ class AutoTune(unittest.TestCase):
 
     def test_one_bad_session_does_not_hide_the_next_valid_trial(self):
         from xslim.evaluator import evaluate_pair
+
+        # The second trial must qualify even on x86 CPUs with saturating U8 x S8 products.
+        self.goal["target"]["x64_quant_precision"] = platform.machine().lower() in ("amd64", "x86_64")
 
         def reject_first(*args, **kwargs):
             if self.state()["used"]["local_trials"] == 1:
